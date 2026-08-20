@@ -20,6 +20,12 @@ const DEFAULT_ALLOWED_MIMES: &[&str] = &[
     "application/json",
     "video/mp4",
     "video/webm",
+    "video/quicktime",
+    "video/x-matroska",
+    "video/mpeg",
+    "image/avif",
+    "image/heic",
+    "image/heif",
     "audio/mpeg",
     "audio/ogg",
     "audio/wav",
@@ -560,6 +566,17 @@ mod tests {
         assert!(is_mime_allowed("audio/wav"));
         assert!(is_mime_allowed("application/zip"));
         assert!(is_mime_allowed("application/gzip"));
+    }
+
+    /// Film deliverables arrive as QuickTime far more often than as MP4.
+    #[test]
+    fn test_is_mime_allowed_accepts_film_and_modern_image_types() {
+        assert!(is_mime_allowed("video/quicktime"));
+        assert!(is_mime_allowed("video/x-matroska"));
+        assert!(is_mime_allowed("video/mpeg"));
+        assert!(is_mime_allowed("image/avif"));
+        assert!(is_mime_allowed("image/heic"));
+        assert!(is_mime_allowed("image/heif"));
     }
 
     #[test]

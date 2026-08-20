@@ -741,7 +741,8 @@ async fn create_entry(
     let mut data = content_form::form_data_to_json(&schema_file.schema, &form_fields, "");
 
     // Process upload fields
-    process_uploads(&state, &app, &mut data, &upload_fields).await;
+    let upload_errors = process_uploads(&state, &app, &mut data, &upload_fields).await;
+    prune_null_array_slots(&mut data);
 
     warn_dangling_references(&data, &schema_file.schema, &state.cache, &app.app.slug);
 
@@ -754,8 +755,17 @@ async fn create_entry(
         app_slug: &app.app.slug,
         schema_slug: &schema_slug,
     };
-    if let Err(validation_errors) = content::validate_content(&schema_file, &data, &ctx) {
-        let errors: Vec<String> = validation_errors.iter().map(|e| e.to_string()).collect();
+    // A rejected upload is a failed save, not a warning: `data` still holds the
+    // field's previous value, so saving would report success while dropping the
+    // file the editor picked.
+    let validation_errors = content::validate_content(&schema_file, &data, &ctx)
+        .err()
+        .unwrap_or_default();
+    let errors: Vec<String> = upload_errors
+        .into_iter()
+        .chain(validation_errors.iter().map(|e| e.to_string()))
+        .collect();
+    if !errors.is_empty() {
         let csrf_token = auth::ensure_csrf_token(&session).await;
         let ath_csrf = auth::ath_csrf(&session).await;
         let ref_options =
@@ -877,7 +887,8 @@ async fn update_entry(
 
     let mut data = content_form::form_data_to_json(&schema_file.schema, &form_fields, "");
 
-    process_uploads(&state, &app, &mut data, &upload_fields).await;
+    let upload_errors = process_uploads(&state, &app, &mut data, &upload_fields).await;
+    prune_null_array_slots(&mut data);
 
     warn_dangling_references(&data, &schema_file.schema, &state.cache, &app.app.slug);
 
@@ -890,8 +901,14 @@ async fn update_entry(
         app_slug: &app.app.slug,
         schema_slug: &schema_slug,
     };
-    if let Err(validation_errors) = content::validate_content(&schema_file, &data, &ctx) {
-        let errors: Vec<String> = validation_errors.iter().map(|e| e.to_string()).collect();
+    let validation_errors = content::validate_content(&schema_file, &data, &ctx)
+        .err()
+        .unwrap_or_default();
+    let errors: Vec<String> = upload_errors
+        .into_iter()
+        .chain(validation_errors.iter().map(|e| e.to_string()))
+        .collect();
+    if !errors.is_empty() {
         let csrf_token = auth::ensure_csrf_token(&session).await;
         let ath_csrf = auth::ath_csrf(&session).await;
         let ref_options =
@@ -1318,12 +1335,19 @@ async fn parse_multipart(
     Ok((form_fields, upload_fields))
 }
 
+/// Store each uploaded file and write its reference into `data`.
+///
+/// Returns one message per file that could not be stored. Callers must treat a
+/// non-empty result as a failed save: `data` already carries the previous value
+/// for that field (from its `__current` hidden input), so saving anyway would
+/// report success while silently keeping the old asset.
 async fn process_uploads(
     state: &AppState,
     app: &AppContext,
     data: &mut serde_json::Value,
     upload_fields: &[UploadField],
-) {
+) -> Vec<String> {
+    let mut errors = Vec::new();
     let uploads_dir = state.config.app_uploads_dir(&app.app.slug);
     for upload in upload_fields {
         match uploads::store_upload(
@@ -1347,8 +1371,30 @@ async fn process_uploads(
             }
             Err(e) => {
                 tracing::error!("Upload error for {}: {e}", upload.field_name);
+                errors.push(format!("{}: {e}", upload.field_name));
             }
         }
+    }
+    errors
+}
+
+/// Drop the `Null` placeholders `form_data_to_json` leaves for array rows that
+/// were removed in the browser. Runs after `process_uploads`, so uploads have
+/// already been placed by the row index their form field carried.
+fn prune_null_array_slots(data: &mut serde_json::Value) {
+    match data {
+        serde_json::Value::Array(arr) => {
+            arr.retain(|v| !v.is_null());
+            for v in arr.iter_mut() {
+                prune_null_array_slots(v);
+            }
+        }
+        serde_json::Value::Object(map) => {
+            for v in map.values_mut() {
+                prune_null_array_slots(v);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -1377,15 +1423,25 @@ fn set_nested_field(data: &mut serde_json::Value, path: &str, value: serde_json:
                         .entry(field_name.to_string())
                         .or_insert(serde_json::Value::Array(Vec::new()));
                     if let Some(arr) = arr.as_array_mut() {
+                        // Field names come from the client, so the index is
+                        // bounded before it is used to size the array.
+                        if index > content_form::MAX_ARRAY_INDEX {
+                            return;
+                        }
+                        // Pad with Null, not an empty object: an empty object is
+                        // indistinguishable from a real (if blank) item and would
+                        // survive into the saved entry as a phantom row.
                         while arr.len() <= index {
-                            arr.push(serde_json::Value::Object(Default::default()));
+                            arr.push(serde_json::Value::Null);
                         }
                         if after.is_empty() {
                             arr[index] = value;
-                        } else if let Some(remaining) = after.strip_prefix('.') {
-                            set_nested_field(&mut arr[index], remaining, value);
                         } else {
-                            set_nested_field(&mut arr[index], after, value);
+                            if !arr[index].is_object() {
+                                arr[index] = serde_json::Value::Object(Default::default());
+                            }
+                            let remaining = after.strip_prefix('.').unwrap_or(after);
+                            set_nested_field(&mut arr[index], remaining, value);
                         }
                     }
                 }
@@ -1463,6 +1519,61 @@ mod tests {
             data,
             json!({"meta": {"gallery": [{"title": "x", "image": {"hash": "z"}}]}})
         );
+    }
+
+    /// The films `stills` gallery: rows 0 and 2 survive an edit, row 1 was
+    /// removed, and the editor adds a new row which `addArrayItem` numbers 3.
+    /// The upload must land in the frame the editor picked, and the compacted
+    /// result must not carry a phantom entry -- the template renders exactly as
+    /// many frames as the array holds.
+    #[test]
+    fn upload_lands_in_the_row_the_editor_picked() {
+        let mut data = json!({
+            "stills": [{"filename": "a.jpg"}, null, {"filename": "c.jpg"}]
+        });
+        set_nested_field(&mut data, "stills[3]", json!({"filename": "new.jpg"}));
+        prune_null_array_slots(&mut data);
+        assert_eq!(
+            data,
+            json!({"stills": [
+                {"filename": "a.jpg"},
+                {"filename": "c.jpg"},
+                {"filename": "new.jpg"}
+            ]})
+        );
+    }
+
+    /// Padding used to insert `{}`, which passes validation (upload fields are
+    /// widened to accept objects) and then re-submits itself through the
+    /// `__current` hidden input, so it could never be edited away.
+    #[test]
+    fn padding_leaves_no_phantom_rows() {
+        let mut data = json!({"stills": []});
+        set_nested_field(&mut data, "stills[0]", json!({"filename": "a.jpg"}));
+        set_nested_field(&mut data, "stills[2]", json!({"filename": "c.jpg"}));
+        prune_null_array_slots(&mut data);
+        assert_eq!(
+            data,
+            json!({"stills": [{"filename": "a.jpg"}, {"filename": "c.jpg"}]})
+        );
+    }
+
+    #[test]
+    fn prune_null_array_slots_reaches_nested_arrays() {
+        let mut data = json!({"a": {"b": [null, {"c": [null, 1]}, null]}});
+        prune_null_array_slots(&mut data);
+        assert_eq!(data, json!({"a": {"b": [{"c": [1]}]}}));
+    }
+
+    #[test]
+    fn set_nested_field_ignores_absurd_index() {
+        let mut data = json!({"stills": []});
+        set_nested_field(
+            &mut data,
+            &format!("stills[{}]", content_form::MAX_ARRAY_INDEX + 1),
+            json!({"filename": "a.jpg"}),
+        );
+        assert_eq!(data, json!({"stills": []}));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 [package]
 name = "substrukt"
-version = "0.14.5"
+version = "0.14.6"
 edition = "2024"
 repository = "https://github.com/wavefunk/substrukt"
 
@@ -8,7 +8,7 @@ repository = "https://github.com/wavefunk/substrukt"
 axum = { version = "0.8", features = ["multipart"] }
 axum-htmx = { version = "0.8", features = ["serde"] }
 chrono = { version = "0.4", features = ["serde"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "env"] }
 color-eyre = "0.6"
 eyre = "0.6"
 minijinja = { version = "2.15", features = ["loader", "json"] }

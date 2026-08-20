@@ -53,7 +53,7 @@ struct Cli {
     version_history_count: usize,
 
     /// Maximum request body size in megabytes
-    #[arg(long, global = true, default_value = "50")]
+    #[arg(long, global = true, env = "MAX_BODY_SIZE", default_value = "50")]
     max_body_size: usize,
 
     /// Trust X-Forwarded-For headers for rate limiting (enable only behind a trusted reverse proxy)

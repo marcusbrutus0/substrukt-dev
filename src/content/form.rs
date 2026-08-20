@@ -4,6 +4,10 @@ use serde_json::Value;
 
 /// Maximum nesting depth for recursive schema traversal to prevent stack overflow.
 const MAX_NESTING_DEPTH: usize = 32;
+/// Upper bound on an array row index accepted from form data. Indices address
+/// slots in a `Vec` that is sized to fit them, so an unbounded value submitted
+/// by a client would be an allocation attack.
+pub const MAX_ARRAY_INDEX: usize = 4096;
 
 /// Map from field name to list of (id, label) pairs for reference dropdowns.
 pub type ReferenceOptions = HashMap<String, Vec<(String, String)>>;
@@ -864,6 +868,27 @@ fn array_item_preview(item: &Value, items_schema: &Value) -> String {
     String::new()
 }
 
+/// Parse an upload field's `__current` hidden input.
+///
+/// An upload reference is only meaningful if it carries a hash, so anything
+/// else is treated as no value at all. That includes the empty objects earlier
+/// versions could leave in arrays: those render as a populated row and
+/// resubmit themselves through this input, so without this check they could
+/// never be edited away.
+fn parse_current_upload(raw: &str) -> Option<Value> {
+    let parsed: Value = serde_json::from_str(raw).ok()?;
+    let has_hash = match &parsed {
+        Value::Object(map) => map
+            .get("hash")
+            .and_then(|h| h.as_str())
+            .is_some_and(|h| !h.is_empty()),
+        // Legacy bare-hash form.
+        Value::String(s) => !s.is_empty(),
+        _ => false,
+    };
+    has_hash.then_some(parsed)
+}
+
 /// Parse submitted form data into a JSON Value based on the schema.
 pub fn form_data_to_json(schema: &Value, form: &[(String, String)], prefix: &str) -> Value {
     form_data_to_json_inner(schema, form, prefix, 0)
@@ -907,15 +932,10 @@ fn form_data_to_json_inner(
             ("string", Some("upload")) => {
                 // Check for __current (kept existing upload)
                 let current_key = format!("{field_name}.__current");
-                if let Some((_, val)) = form.iter().find(|(k, _)| k == &current_key) {
-                    if let Ok(parsed) = serde_json::from_str(val) {
-                        parsed
-                    } else {
-                        Value::Null
-                    }
-                } else {
-                    Value::Null
-                }
+                form.iter()
+                    .find(|(k, _)| k == &current_key)
+                    .and_then(|(_, val)| parse_current_upload(val))
+                    .unwrap_or(Value::Null)
             }
             ("string", Some("markdown-richtext")) => {
                 let val = form
@@ -999,11 +1019,9 @@ fn parse_simple_form_value(
     match (field_type, format) {
         ("string", Some("upload")) => {
             let current_key = format!("{field_name}.__current");
-            if let Some((_, val)) = form.iter().find(|(k, _)| k == &current_key) {
-                serde_json::from_str(val).ok()
-            } else {
-                None
-            }
+            form.iter()
+                .find(|(k, _)| k == &current_key)
+                .and_then(|(_, val)| parse_current_upload(val))
         }
         ("boolean", _) => {
             let val = form
@@ -1072,6 +1090,7 @@ fn parse_array_form_data(
         if let Some(rest) = key.strip_prefix(&prefix_bracket)
             && let Some(idx_str) = rest.split(']').next()
             && let Ok(idx) = idx_str.parse::<usize>()
+            && idx <= MAX_ARRAY_INDEX
             && !indices.contains(&idx)
         {
             indices.push(idx);
@@ -1086,22 +1105,31 @@ fn parse_array_form_data(
         .unwrap_or("string");
     let item_format = items_schema.get("format").and_then(|f| f.as_str());
 
-    let items: Vec<Value> = indices
-        .into_iter()
-        .filter_map(|i| {
-            let item_prefix = format!("{prefix}[{i}]");
-            if items_is_object {
-                Some(form_data_to_json_inner(
-                    items_schema,
-                    form,
-                    &item_prefix,
-                    depth,
-                ))
-            } else {
-                parse_simple_form_value(item_type, item_format, form, &item_prefix)
-            }
-        })
-        .collect();
+    // Build the array in the browser's index space instead of compacting as we
+    // go. File parts never reach `form` -- they are handled separately -- so a
+    // row holding a fresh upload contributes no index here, and the upload is
+    // merged in afterwards by the index its form field carried. Compacting now
+    // would shift every later row and land those uploads in the wrong slot.
+    // Rows removed in the browser leave `Null` holes, which are dropped once
+    // the uploads are in place.
+    let len = indices.last().map_or(0, |max| max + 1);
+    let mut items = vec![Value::Null; len];
+    for i in indices {
+        let item_prefix = format!("{prefix}[{i}]");
+        let parsed = if items_is_object {
+            Some(form_data_to_json_inner(
+                items_schema,
+                form,
+                &item_prefix,
+                depth,
+            ))
+        } else {
+            parse_simple_form_value(item_type, item_format, form, &item_prefix)
+        };
+        if let Some(value) = parsed {
+            items[i] = value;
+        }
+    }
 
     Value::Array(items)
 }
@@ -1110,6 +1138,91 @@ fn parse_array_form_data(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn stills_schema() -> Value {
+        json!({
+            "properties": {
+                "stills": {
+                    "type": "array",
+                    "items": {"type": "string", "format": "upload"}
+                }
+            }
+        })
+    }
+
+    fn upload_json(hash: &str, filename: &str) -> String {
+        json!({"hash": hash, "filename": filename, "mime": "image/jpeg"}).to_string()
+    }
+
+    /// Removing a row in the browser leaves a gap in the submitted indices --
+    /// `addArrayItem` numbers new rows from `max(data-index) + 1` and never
+    /// renumbers. The gap has to survive parsing, because uploads are merged in
+    /// afterwards by the index their form field carried. Compacting here would
+    /// shift row 2 down to slot 1 and send a later upload for `stills[3]` into
+    /// the wrong frame.
+    #[test]
+    fn array_upload_rows_keep_their_browser_index() {
+        let form = vec![
+            (
+                "stills[0].__current".to_string(),
+                upload_json("aa", "a.jpg"),
+            ),
+            ("stills[0]".to_string(), String::new()),
+            (
+                "stills[2].__current".to_string(),
+                upload_json("cc", "c.jpg"),
+            ),
+            ("stills[2]".to_string(), String::new()),
+        ];
+        let data = form_data_to_json(&stills_schema(), &form, "");
+        let stills = data.get("stills").and_then(|v| v.as_array()).unwrap();
+
+        assert_eq!(stills.len(), 3, "the removed row must still occupy a slot");
+        assert_eq!(stills[0]["filename"], "a.jpg");
+        assert!(stills[1].is_null(), "gap must be Null, not an empty object");
+        assert_eq!(stills[2]["filename"], "c.jpg");
+    }
+
+    /// A row whose file input is empty and which has no existing value is a
+    /// blank slot, not an item. It holds its index so later uploads line up,
+    /// and is dropped when the array is compacted.
+    #[test]
+    fn blank_array_upload_row_is_a_null_slot() {
+        let form = vec![("stills[1]".to_string(), String::new())];
+        let data = form_data_to_json(&stills_schema(), &form, "");
+        assert_eq!(data["stills"], json!([null, null]));
+    }
+
+    /// Records saved before the padding fix carry `{}` entries in `stills`.
+    /// They render as a populated row and resubmit through `__current`, so they
+    /// have to be dropped on parse or they are unremovable.
+    #[test]
+    fn hashless_upload_row_is_dropped_so_old_records_self_heal() {
+        let form = vec![
+            (
+                "stills[0].__current".to_string(),
+                upload_json("aa", "a.jpg"),
+            ),
+            ("stills[1].__current".to_string(), "{}".to_string()),
+            (
+                "stills[2].__current".to_string(),
+                upload_json("cc", "c.jpg"),
+            ),
+        ];
+        let data = form_data_to_json(&stills_schema(), &form, "");
+        let stills = data["stills"].as_array().unwrap();
+        assert_eq!(stills.len(), 3);
+        assert!(stills[1].is_null(), "phantom row must not survive parsing");
+    }
+
+    /// Indices come from client-supplied field names and size a Vec, so they
+    /// are bounded before use.
+    #[test]
+    fn absurd_array_index_is_ignored() {
+        let form = vec![(format!("stills[{}]", MAX_ARRAY_INDEX + 1), String::new())];
+        let data = form_data_to_json(&stills_schema(), &form, "");
+        assert_eq!(data["stills"], json!([]));
+    }
 
     #[test]
     fn string_field_minlength_maxlength_renders_attrs_and_hint() {

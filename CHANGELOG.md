@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.14.6
+
+### Bug Fixes
+
+- **`MAX_BODY_SIZE` is honoured**: `--max-body-size` now reads the `MAX_BODY_SIZE`
+  environment variable. Deployments that set it were silently running on the
+  50 MB default, so any upload above that was rejected with a 413 before the
+  request reached a handler -- taking the rest of the submitted form with it.
+- **Uploads in arrays land in the right slot**: array rows are parsed in the
+  browser's index space rather than being compacted on the way in. Removing a
+  row and adding another could previously drop an upload into the wrong entry
+  and leave an empty `{}` behind, which rendered as a populated row and
+  resubmitted itself on every save. Existing entries carrying such rows are
+  cleaned up the next time they are saved.
+- **Rejected uploads fail the save**: a file that could not be stored (a
+  disallowed MIME type, for example) was logged and skipped, so the entry saved
+  with the previous asset still attached and reported success. The error is now
+  shown on the form and the save is blocked.
+- **More media types accepted**: `video/quicktime`, `video/x-matroska`,
+  `video/mpeg`, `image/avif`, `image/heic`, and `image/heif`.
+
+### Internal
+
+- Array indices parsed from form data are bounded before they are used to size
+  a `Vec`.
+
 ## v0.13.0
 
 ### New Features
