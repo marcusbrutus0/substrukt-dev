@@ -110,6 +110,7 @@ impl TestServer {
             email_sender: std::sync::Arc::new(allowthem_core::LogEmailSender)
                 as std::sync::Arc<dyn allowthem_core::EmailSender>,
             has_users: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ai: None,
         });
 
         let (events_tx, mut events_rx) = tokio::sync::mpsc::unbounded_channel();
