@@ -23,7 +23,8 @@
           config.allowUnfree = true;
         };
         toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
-        playwrightDeps = with pkgs; [
+        # Playwright's browser libraries only exist on Linux.
+        playwrightDeps = pkgs.lib.optionals pkgs.stdenv.isLinux (with pkgs; [
           glib
           nss
           nspr
@@ -48,7 +49,7 @@
           gtk3
           systemd
           libgbm
-        ];
+        ]);
       in
       {
         devShells.default =

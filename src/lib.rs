@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod app_context;
 pub mod audit;
 pub mod auth;

@@ -449,6 +449,18 @@ async fn run_server(config: Config, api_rate_limit: usize) -> eyre::Result<()> {
     };
     let backup_cancel = s3_config.as_ref().map(|_| CancellationToken::new());
 
+    // Write with AI: on only when ANTHROPIC_API_KEY is set
+    let ai = match substrukt::ai::AiConfig::from_env()? {
+        Some(ai_config) => {
+            tracing::info!(model = %ai_config.model, "Write with AI enabled");
+            Some(substrukt::ai::AiWriter::new(ai_config)?)
+        }
+        None => {
+            tracing::info!("Write with AI disabled (ANTHROPIC_API_KEY not set)");
+            None
+        }
+    };
+
     let state = Arc::new(AppStateInner {
         pool,
         config: config.clone(),
@@ -470,6 +482,7 @@ async fn run_server(config: Config, api_rate_limit: usize) -> eyre::Result<()> {
         auth_client,
         email_sender,
         has_users,
+        ai,
     });
 
     // Spawn auto-deploy tasks for all enabled deployments

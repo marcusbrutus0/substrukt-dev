@@ -1,0 +1,107 @@
+WRITE WITH AI: CASE STUDY WRITER
+Branch: feat/write-with-ai
+
+Goal: a widget in the CMS that writes a whole case study in the same tone and
+structure as the published ones, live on screen, and saves it as a draft.
+
+
+STEPS
+
+1. Groundwork
+   Bump the Rust toolchain to 1.94.1 or later (needed by the Claude SDK), add
+   the SDK, and read ANTHROPIC_API_KEY from the server environment. No key
+   means no widget.
+
+2. Learn the house style
+   Pick the published case studies most like the new one (same brand, then
+   shared tags) and use them as examples. Add the app's writing guide (banned
+   phrases, name spellings).
+
+3. Take the brief
+   Let the user paste notes or upload a PDF, Word or text file.
+
+4. Plan the case study
+   Suggest titles, a sub-headline, a summary and what goes in each section.
+   The user approves or edits the plan.
+
+5. Write it live
+   Write section by section, streamed to the screen. The user can stop, edit
+   the text, continue, regenerate a section, or ask for changes in chat.
+
+6. Suggest images
+   Describe each image in the media library once, then suggest the ones that
+   match. Allow uploads.
+
+7. Check the draft
+   Flag language mistakes, banned phrases, text copied from other case studies
+   or the web, and facts that are not in the brief.
+
+8. Save as a draft
+   Fill the case study fields, including the search title and description, and
+   save as a draft. Never publish.
+
+9. Guard it
+   Editors and admins only, a per-user limit, a daily spend cap, and a log of
+   each use (without the text).
+
+10. Test, tune and ship
+    Try it on real case studies with Attul, adjust the prompts, deploy.
+
+Later: the same writer for blogs, then scheduled publishing.
+
+Before deploying: merge fix/media-uploads into main, or the media upload fix
+will be missing.
+
+
+NON-NEGOTIABLE UNIT TESTS
+
+These must pass before the feature merges.
+
+1. Only published entries are used as examples
+   Give the example picker a mix of published and draft case studies. Only
+   published ones come back, and the case study being rewritten is never used
+   as its own example.
+
+2. No invented numbers
+   Give the fact check a brief that says "200+ campaigns" and a draft that says
+   "250+ campaigns". The 250+ is flagged. The same number written differently
+   (1,000 and 1000) is not flagged.
+
+3. No invented quotes
+   A pull quote that does not appear word for word in the brief is rejected.
+   One that does is accepted.
+
+4. Banned phrases are always caught
+   Every phrase in the writing guide is flagged in a draft, whatever the
+   capitalisation, but not when it is only part of a longer word.
+
+5. Copying from other case studies is caught
+   A draft sharing 8 or more words in a row with an existing case study is
+   flagged. Shorter overlaps are not.
+
+6. Saving never publishes
+   Saving a finished draft creates an entry with status draft, never published,
+   and writes nothing to the content store before the user clicks Save.
+
+7. The saved entry is valid
+   A finished draft maps onto the case study fields and passes the case study
+   schema. If slug, title or brand is missing, the save is refused with a clear
+   message.
+
+8. Search title and description fit
+   A search title over 60 characters or a description over 160 is flagged.
+
+9. Brief text can't take over the prompt
+   Brief text that contains instructions or closing tags stays inside its tags
+   as plain data and cannot break out of them.
+
+10. Stop keeps the work
+    Stopping mid-section keeps the text written so far, and Continue picks up
+    from the user's edited text, not the original.
+
+11. Failures leave the draft untouched
+    Using a mocked Claude client, a refusal or a timeout returns a clear error
+    and leaves the section exactly as it was.
+
+12. Only editors and admins get in
+    A viewer is refused, and an editor or admin is allowed.

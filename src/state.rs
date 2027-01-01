@@ -9,6 +9,7 @@ use sqlx::SqlitePool;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
+use crate::ai::AiWriter;
 use crate::audit::AuditLogger;
 use crate::backup::S3Config;
 use crate::config::Config;
@@ -39,6 +40,8 @@ pub struct AppStateInner {
     pub auth_client: Arc<dyn AuthClient>,
     pub email_sender: Arc<dyn EmailSender>,
     pub has_users: Arc<AtomicBool>,
+    /// The case study writer. `None` when no Anthropic API key is set.
+    pub ai: Option<AiWriter>,
 }
 
 pub type AppState = Arc<AppStateInner>;
