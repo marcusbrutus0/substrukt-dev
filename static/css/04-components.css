@@ -1238,3 +1238,24 @@
 .wf-minibuffer-history .row.is-empty {
   color: var(--fg-faint); font-style: italic; justify-content: center;
 }
+
+/* ── Write with AI ─────────────────────────────────────────────────────── */
+.wf-writer { display: flex; flex-direction: column; gap: var(--space-6); max-width: 960px; }
+.wf-writer-status {
+  position: sticky; top: 0; z-index: 5;
+  padding: var(--space-2) var(--space-4);
+  border: var(--border-1) solid var(--hairline);
+  background: var(--bg-sunken); font-size: 12px; color: var(--fg);
+}
+.wf-writer-status.is-error { border-color: var(--err); color: var(--err); }
+.wf-writer-status.is-busy::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px;
+  background: var(--accent); animation: wf-writer-pulse 1s steps(2, end) infinite;
+}
+.wf-writer-details { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--space-4); }
+.wf-writer-details .wf-field.is-wide { grid-column: 1 / -1; }
+.wf-writer-dropzone, .wf-writer-dropzone .wf-dropzone-frame { min-height: 0; }
+.wf-writer-dropzone .wf-dropzone-frame { padding: var(--space-4); }
+.wf-writer-step[hidden] { display: none; }
+.wf-writer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-4); }
+@keyframes wf-writer-pulse { 50% { opacity: 0.2; } }

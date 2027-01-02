@@ -4,7 +4,12 @@
 <div class="wf-f wf-ai-c wf-jc-sb wf-mb-6">
   <h1>{{ schema_title }}</h1>
   {% if user_role != "viewer" %}
-  <a href="/apps/{{ app.slug }}/content/{{ schema_slug }}/new" class="wf-btn primary">New Entry</a>
+  <div class="wf-f wf-gap-3">
+    {% if ai_writer %}
+    <a href="/apps/{{ app.slug }}/write/{{ schema_slug }}" hx-boost="false" class="wf-btn">Write with AI</a>
+    {% endif %}
+    <a href="/apps/{{ app.slug }}/content/{{ schema_slug }}/new" class="wf-btn primary">New Entry</a>
+  </div>
   {% endif %}
 </div>
 

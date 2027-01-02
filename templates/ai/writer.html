@@ -1,0 +1,43 @@
+{% extends base_template %}
+{% block title %}Write with AI — {{ schema_title }} — Substrukt{% endblock %}
+{% block content %}
+<div class="wf-f wf-ai-c wf-jc-sb wf-mb-6">
+  <h1>Write with AI <span class="wf-fg-muted">· {{ schema_title }}</span></h1>
+  <div class="wf-f wf-gap-3">
+    <button type="button" class="wf-btn ghost sm" data-writer-reset>Start over</button>
+    <a href="/apps/{{ app.slug }}/content/{{ schema_slug }}" class="wf-btn ghost sm">Back to {{ schema_title }}</a>
+  </div>
+</div>
+
+<div class="wf-writer" id="writer">
+  <div class="wf-writer-status" data-writer-status hidden></div>
+
+  <section class="wf-panel wf-writer-step" id="writer-brief">
+    <div class="wf-panel-head">
+      <span class="wf-panel-title">1 · Brief</span>
+      <span class="wf-fg-muted wf-t-xs">Facts and notes. The writer uses only what is here.</span>
+    </div>
+    <div class="wf-panel-body">
+      <div class="wf-writer-details" data-writer-details></div>
+
+      <div class="wf-field wf-mt-4">
+        <label class="wf-label" for="writer-brief-text">Notes</label>
+        <textarea id="writer-brief-text" class="wf-textarea wf-w-full" rows="14" data-writer-brief
+          placeholder="Paste the brief: what the client needed, what was done, results with numbers, quotes with who said them."></textarea>
+        <div class="wf-field-hint" data-writer-brief-count></div>
+      </div>
+
+      <label class="wf-dropzone wf-writer-dropzone wf-mt-4" data-writer-dropzone>
+        <input type="file" class="wf-dropzone-input" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown" data-writer-file>
+        <span class="wf-dropzone-frame">
+          <span class="wf-dropzone-title">Add a PDF, Word or text file</span>
+          <span class="wf-dropzone-hint">Its text is added to the notes · up to {{ writer_config.max_brief_mb }} MB</span>
+        </span>
+      </label>
+    </div>
+  </section>
+</div>
+
+<script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>
+<script src="/static/js/ai-writer.js"></script>
+{% endblock %}

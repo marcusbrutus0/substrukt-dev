@@ -1,0 +1,267 @@
+//! "Write with AI" pages and endpoints, under `/apps/{app}/write/{schema}`.
+//!
+//! The server keeps no writer state. The page holds the brief, plan and
+//! sections and sends what each step needs, so nothing reaches the content
+//! store until the user saves.
+
+use axum::{
+    Extension, Json, Router,
+    extract::{Multipart, Path, State},
+    http::{HeaderMap, StatusCode},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post},
+};
+use axum_htmx::HxRequest;
+use serde_json::{Value, json};
+use tower_sessions::Session;
+
+use crate::ai::brief;
+use crate::ai::settings::{WriterSettings, field_title};
+use crate::app_context::AppContext;
+use crate::auth;
+use crate::routes::error_response_with_nav;
+use crate::schema;
+use crate::schema::models::{Kind, SchemaFile};
+use crate::state::AppState;
+use crate::templates::base_for_htmx;
+
+pub fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/{schema_slug}", get(writer_page))
+        .route("/{schema_slug}/brief", post(extract_brief))
+}
+
+/// A schema the writer can be used on.
+pub(crate) struct WriterTarget {
+    pub schema: SchemaFile,
+    pub settings: WriterSettings,
+}
+
+/// Checks the writer is on, the user may use it, and the schema is set up.
+pub(crate) fn load_target(
+    state: &AppState,
+    app: &AppContext,
+    role: &str,
+    schema_slug: &str,
+) -> Result<WriterTarget, (StatusCode, String)> {
+    if state.ai.is_none() {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Write with AI is off on this server.".into(),
+        ));
+    }
+    if !crate::ai::can_use_writer(role) {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Only editors and admins can use Write with AI.".into(),
+        ));
+    }
+    let schemas_dir = state.config.app_schemas_dir(&app.app.slug);
+    let schema = match schema::get_schema(&schemas_dir, schema_slug) {
+        Ok(Some(s)) => s,
+        Ok(None) => return Err((StatusCode::NOT_FOUND, "Schema not found.".into())),
+        Err(e) => return Err((StatusCode::INTERNAL_SERVER_ERROR, format!("Error: {e}"))),
+    };
+    if schema.meta.kind == Kind::Single {
+        return Err((
+            StatusCode::NOT_FOUND,
+            "Write with AI works on collections only.".into(),
+        ));
+    }
+    match WriterSettings::from_schema(&schema) {
+        Ok(Some(settings)) => Ok(WriterTarget { schema, settings }),
+        Ok(None) => Err((
+            StatusCode::NOT_FOUND,
+            "Write with AI isn't set up for this schema.".into(),
+        )),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+pub(crate) fn json_error(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(json!({ "error": message.into() }))).into_response()
+}
+
+/// Multipart bodies skip the CSRF middleware, so the writer checks the header
+/// itself.
+pub(crate) async fn check_csrf_header(session: &Session, headers: &HeaderMap) -> bool {
+    match headers.get("X-CSRF-Token").and_then(|v| v.to_str().ok()) {
+        Some(token) => auth::verify_csrf_token(session, token).await,
+        None => false,
+    }
+}
+
+fn field_info(schema: &SchemaFile, field: &str) -> Value {
+    let def = schema.schema.get("properties").and_then(|p| p.get(field));
+    let str_of = |key: &str| {
+        def.and_then(|d| d.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    json!({
+        "name": field,
+        "title": field_title(schema, field),
+        "description": str_of("description"),
+        "multiline": str_of("format") == "textarea",
+    })
+}
+
+/// What the page script needs to know about the schema.
+fn page_config(app_slug: &str, target: &WriterTarget, csrf_token: &str) -> Value {
+    let schema = &target.schema;
+    let s = &target.settings;
+    let slug = &schema.meta.slug;
+    let infos = |fields: &[String]| -> Vec<Value> {
+        fields.iter().map(|f| field_info(schema, f)).collect()
+    };
+    let opt = |f: &Option<String>| f.as_ref().map(|f| field_info(schema, f));
+    json!({
+        "app": app_slug,
+        "schema": slug,
+        "schema_title": schema.meta.title,
+        "csrf": csrf_token,
+        "base": format!("/apps/{app_slug}/write/{slug}"),
+        "list_url": format!("/apps/{app_slug}/content/{slug}"),
+        "details": infos(&s.detail_fields()),
+        "title_field": opt(&s.title(schema)),
+        "plan_fields": infos(&s.plan_fields),
+        "sections": infos(&s.section_fields(schema)),
+        "quote_field": opt(&s.quote_field),
+        "seo_title_field": opt(&s.seo_title_field),
+        "seo_description_field": opt(&s.seo_description_field),
+        "image_field": opt(&s.image_field),
+        "max_brief_mb": brief::MAX_BRIEF_FILE_BYTES / (1024 * 1024),
+    })
+}
+
+fn username_str(user: &allowthem_core::User) -> String {
+    user.username
+        .as_ref()
+        .map(|u| u.as_str().to_string())
+        .unwrap_or_default()
+}
+
+async fn writer_page(
+    Extension(user): Extension<allowthem_core::User>,
+    Extension(role): Extension<auth::CurrentUserRole>,
+    HxRequest(is_htmx): HxRequest,
+    State(state): State<AppState>,
+    session: Session,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+) -> Response {
+    let csrf_token = auth::ensure_csrf_token(&session).await;
+    let ath_csrf = auth::ath_csrf(&session).await;
+    let current_username = username_str(&user);
+
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => {
+            return error_response_with_nav(
+                &state,
+                status,
+                &message,
+                is_htmx,
+                &role.0,
+                &current_username,
+                &csrf_token,
+                &ath_csrf,
+            );
+        }
+    };
+
+    let config = page_config(&app.app.slug, &target, &csrf_token);
+    let rendered = state
+        .templates
+        .acquire_env()
+        .map_err(|e| e.to_string())
+        .and_then(|env| {
+            env.get_template("ai/writer.html")
+                .and_then(|t| {
+                    t.render(minijinja::context! {
+                        base_template => base_for_htmx(is_htmx),
+                        csrf_token => csrf_token,
+                        ath_csrf => ath_csrf,
+                        user_role => role.0,
+                        current_username => current_username,
+                        app => app.template_context(),
+                        nav_schemas => app.nav_schemas(&state.config),
+                        schema_title => target.schema.meta.title,
+                        schema_slug => schema_slug,
+                        writer_config => minijinja::Value::from_serialize(&config),
+                    })
+                })
+                .map_err(|e| e.to_string())
+        });
+    match rendered {
+        Ok(html) => Html(html).into_response(),
+        Err(e) => {
+            tracing::error!("Writer page render error: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Render error").into_response()
+        }
+    }
+}
+
+/// Takes the text out of an uploaded brief file. Nothing is stored.
+async fn extract_brief(
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    session: Session,
+    headers: HeaderMap,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    mut multipart: Multipart,
+) -> Response {
+    if let Err((status, message)) = load_target(&state, &app, &role.0, &schema_slug) {
+        return json_error(status, message);
+    }
+    if !check_csrf_header(&session, &headers).await {
+        return json_error(StatusCode::FORBIDDEN, "Invalid CSRF token");
+    }
+
+    let mut file: Option<(String, String, Vec<u8>)> = None;
+    loop {
+        match multipart.next_field().await {
+            Ok(Some(field)) => {
+                if field.name() != Some("file") {
+                    continue;
+                }
+                let filename = field.file_name().unwrap_or("brief").to_string();
+                let mime = field.content_type().unwrap_or("").to_string();
+                match field.bytes().await {
+                    Ok(bytes) => file = Some((filename, mime, bytes.to_vec())),
+                    Err(_) => {
+                        return json_error(StatusCode::BAD_REQUEST, "The upload didn't finish.");
+                    }
+                }
+            }
+            Ok(None) => break,
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, "The upload didn't finish."),
+        }
+    }
+    let Some((filename, mime, bytes)) = file else {
+        return json_error(StatusCode::BAD_REQUEST, "No file was sent.");
+    };
+
+    let name = filename.clone();
+    let result =
+        tokio::task::spawn_blocking(move || brief::extract_text(&name, &mime, &bytes)).await;
+    match result {
+        Ok(Ok(text)) => {
+            let chars = text.chars().count();
+            Json(json!({
+                "filename": filename,
+                "text": text,
+                "chars": chars,
+                "over_limit": chars > brief::MAX_BRIEF_CHARS,
+            }))
+            .into_response()
+        }
+        Ok(Err(e)) => json_error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
+        Err(_) => json_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The file couldn't be read.",
+        ),
+    }
+}

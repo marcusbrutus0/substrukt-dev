@@ -189,6 +189,12 @@ async fn list_entries(
     };
 
     let columns = get_display_columns(&schema_file.schema);
+    let ai_writer = state.ai.is_some()
+        && crate::ai::can_use_writer(&role.0)
+        && crate::ai::settings::WriterSettings::from_schema(&schema_file)
+            .ok()
+            .flatten()
+            .is_some();
 
     let entry_data: Vec<minijinja::Value> = entries
         .iter()
@@ -248,6 +254,7 @@ async fn list_entries(
             nav_schemas => app.nav_schemas(&state.config),
             schema_title => schema_file.meta.title,
             schema_slug => schema_slug,
+            ai_writer => ai_writer,
             columns => column_headers,
             column_keys => column_keys,
             entries => entry_data,

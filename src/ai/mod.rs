@@ -3,6 +3,7 @@
 //! The feature is off unless `ANTHROPIC_API_KEY` is set. With no key there is
 //! no client in the app state and the widget is not rendered.
 
+pub mod brief;
 pub mod prompt;
 pub mod settings;
 pub mod style;
@@ -15,6 +16,11 @@ use crate::rate_limit::RateLimiter;
 pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
 pub const DEFAULT_REQUESTS_PER_HOUR: usize = 30;
 pub const DEFAULT_DAILY_BUDGET_USD: f64 = 2.0;
+
+/// Whether a user with this role may use the writer: editors and admins.
+pub fn can_use_writer(role: &str) -> bool {
+    crate::auth::has_min_role(role, "editor")
+}
 
 /// Settings for the writer, read from the environment.
 #[derive(Clone, PartialEq)]

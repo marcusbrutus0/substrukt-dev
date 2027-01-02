@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod api;
 pub mod apps;
 pub mod auth;
@@ -42,6 +43,7 @@ pub fn build_router(state: AppState, allowthem_auth_router: Router) -> Router {
         .nest("/schemas", schemas::routes())
         .nest("/content", content::routes())
         .nest("/uploads", uploads::routes())
+        .nest("/write", ai::routes())
         .nest("/deployments", deployments::routes());
 
     let api_global = api::api_global_routes();

@@ -51,6 +51,9 @@ rust-embed = "8"
 mime_guess = "2"
 anthropic = { version = "0.5", default-features = false, features = ["rustls", "schemars"] }
 schemars = "1"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+pdf-extract = "0.12.1"
+futures-util = "0.3.34"
 
 [build-dependencies]
 minijinja-embed = "2"
