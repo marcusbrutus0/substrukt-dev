@@ -22,7 +22,7 @@ use crate::ai::compose::Draft;
 use crate::ai::guard;
 use crate::ai::settings::{WriterSettings, field_title};
 use crate::ai::style::{StyleContext, build_style_context};
-use crate::ai::{AiWriter, checks, images, plan, save, section};
+use crate::ai::{AiWriter, checks, facts, images, plan, save, section};
 use crate::app_context::AppContext;
 use crate::auth;
 use crate::routes::error_response_with_nav;
@@ -35,6 +35,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/{schema_slug}", get(writer_page))
         .route("/{schema_slug}/brief", post(extract_brief))
+        .route("/{schema_slug}/facts", post(extract_facts))
         .route("/{schema_slug}/plan", post(make_plan))
         .route("/{schema_slug}/section", post(write_section))
         .route("/{schema_slug}/images", post(suggest_images))
@@ -222,6 +223,7 @@ fn page_config(app_slug: &str, target: &WriterTarget, csrf_token: &str) -> Value
         "base": format!("/apps/{app_slug}/write/{slug}"),
         "list_url": format!("/apps/{app_slug}/content/{slug}"),
         "details": infos(&s.detail_fields()),
+        "brand_field": s.brand_field,
         "title_field": opt(&s.title(schema)),
         "plan_fields": infos(&s.plan_fields),
         "sections": infos(&s.section_fields(schema)),
@@ -236,6 +238,45 @@ fn page_config(app_slug: &str, target: &WriterTarget, csrf_token: &str) -> Value
         "uploads_url": format!("/apps/{app_slug}/uploads"),
         "max_brief_mb": brief::MAX_BRIEF_FILE_BYTES / (1024 * 1024),
     })
+}
+
+/// What the "Write with AI" launcher needs on a collection page, or `None`
+/// when the writer can't be used there: it's off, the user is a viewer, or the
+/// schema has no writer settings.
+pub fn launcher_config(
+    state: &AppState,
+    app: &AppContext,
+    role: &str,
+    schema: &SchemaFile,
+    csrf_token: &str,
+) -> Option<Value> {
+    if state.ai.is_none() || !crate::ai::can_use_writer(role) || schema.meta.kind == Kind::Single {
+        return None;
+    }
+    let settings = WriterSettings::from_schema(schema).ok().flatten()?;
+    let app_slug = &app.app.slug;
+    let slug = &schema.meta.slug;
+    let content_dir = state.config.app_content_dir(app_slug);
+    let published = crate::content::list_entries(&content_dir, schema)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|e| crate::content::get_entry_status(&e.data) == "published")
+                .count()
+        })
+        .unwrap_or(0);
+    Some(json!({
+        "app": app_slug,
+        "schema": slug,
+        "schema_title": schema.meta.title,
+        "csrf": csrf_token,
+        "base": format!("/apps/{app_slug}/write/{slug}"),
+        "write_url": format!("/apps/{app_slug}/write/{slug}"),
+        "uploads_url": format!("/apps/{app_slug}/uploads"),
+        "max_brief_mb": brief::MAX_BRIEF_FILE_BYTES / (1024 * 1024),
+        "images": settings.image_field.is_some(),
+        "published": published,
+    }))
 }
 
 fn username_str(user: &allowthem_core::User) -> String {
@@ -293,6 +334,8 @@ async fn writer_page(
                         schema_title => target.schema.meta.title,
                         schema_slug => schema_slug,
                         writer_config => minijinja::Value::from_serialize(&config),
+                        ai_launcher => launcher_config(&state, &app, &role.0, &target.schema, &csrf_token)
+                            .map(|c| minijinja::Value::from_serialize(&c)),
                     })
                 })
                 .map_err(|e| e.to_string())
@@ -366,6 +409,61 @@ async fn extract_brief(
             StatusCode::INTERNAL_SERVER_ERROR,
             "The file couldn't be read.",
         ),
+    }
+}
+
+/// Picks the detail fields out of the note and the documents.
+async fn extract_facts(
+    Extension(user): Extension<allowthem_core::User>,
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    Json(input): Json<BriefInput>,
+) -> Response {
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => return json_error(status, message),
+    };
+    if input.brief.trim().is_empty() && input.note.trim().is_empty() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Write a brief or attach a document first.",
+        );
+    }
+    let user_id = user.id.to_string();
+    if let Err(e) = admit(&state, &user_id).await {
+        return ai_error(&e);
+    }
+    let content_dir = state.config.app_content_dir(&app.app.slug);
+    let entries = match crate::content::list_entries(&content_dir, &target.schema) {
+        Ok(e) => e,
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let known = facts::known_values(&entries, &target.settings);
+    match facts::extract_facts(
+        writer(&state),
+        &target.schema,
+        &target.settings,
+        &input,
+        &known,
+    )
+    .await
+    {
+        Ok((details, usage)) => {
+            log_use(
+                &state,
+                app.app.id,
+                &user_id,
+                &schema_slug,
+                "facts",
+                usage,
+                false,
+            )
+            .await;
+            Json(json!({ "details": details })).into_response()
+        }
+        Err(e) => ai_error(&e),
     }
 }
 

@@ -189,12 +189,9 @@ async fn list_entries(
     };
 
     let columns = get_display_columns(&schema_file.schema);
-    let ai_writer = state.ai.is_some()
-        && crate::ai::can_use_writer(&role.0)
-        && crate::ai::settings::WriterSettings::from_schema(&schema_file)
-            .ok()
-            .flatten()
-            .is_some();
+    let ai_launcher =
+        crate::routes::ai::launcher_config(&state, &app, &role.0, &schema_file, &csrf_token)
+            .map(|c| minijinja::Value::from_serialize(&c));
 
     let entry_data: Vec<minijinja::Value> = entries
         .iter()
@@ -254,7 +251,7 @@ async fn list_entries(
             nav_schemas => app.nav_schemas(&state.config),
             schema_title => schema_file.meta.title,
             schema_slug => schema_slug,
-            ai_writer => ai_writer,
+            ai_launcher => ai_launcher,
             columns => column_headers,
             column_keys => column_keys,
             entries => entry_data,
@@ -593,6 +590,8 @@ async fn new_entry_page(
             is_new => true,
             form_fields => form_html,
             has_richtext => schema_has_richtext(&schema_file.schema),
+            ai_launcher => crate::routes::ai::launcher_config(&state, &app, user_role, &schema_file, &csrf_token)
+                .map(|c| minijinja::Value::from_serialize(&c)),
         })
         .map_err(|e| format!("Render error: {e}"))?;
     Ok(Html(html).into_response())

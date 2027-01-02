@@ -1,124 +1,92 @@
 {% extends base_template %}
 {% block title %}Write with AI — {{ schema_title }} — Substrukt{% endblock %}
 {% block content %}
-<div class="wf-f wf-ai-c wf-jc-sb wf-mb-6">
-  <h1>Write with AI <span class="wf-fg-muted">· {{ schema_title }}</span></h1>
-  <div class="wf-f wf-gap-3">
-    <button type="button" class="wf-btn ghost sm" data-writer-reset>Start over</button>
-    <a href="/apps/{{ app.slug }}/content/{{ schema_slug }}" class="wf-btn ghost sm">Back to {{ schema_title }}</a>
+<div class="wf-writer" id="writer" data-writer-launcher>
+  <div class="wf-writer-head">
+    <h1>Write with AI <span class="wf-fg-muted">· {{ schema_title }}</span></h1>
+    <div class="wf-writer-head-actions">
+      {% if ai_launcher %}
+      <button type="button" class="wf-btn sm" data-writer-launch aria-haspopup="dialog">New brief</button>
+      {% endif %}
+      <button type="button" class="wf-btn ghost sm" data-writer-reset>Discard</button>
+      <a href="/apps/{{ app.slug }}/content/{{ schema_slug }}" class="wf-btn ghost sm">Back to {{ schema_title }}</a>
+    </div>
   </div>
-</div>
 
-<div class="wf-writer" id="writer">
-  <div class="wf-writer-status" data-writer-status hidden></div>
-
-  <section class="wf-panel wf-writer-step" id="writer-brief">
-    <div class="wf-panel-head">
-      <span class="wf-panel-title">1 · Brief</span>
-      <span class="wf-fg-muted wf-t-xs">Facts and notes. The writer uses only what is here.</span>
+  <div class="wf-writer-rail" data-writer-rail>
+    <span class="wf-writer-rail-step" data-step="facts">Facts</span>
+    <span class="wf-writer-rail-step" data-step="plan">Plan</span>
+    <span class="wf-writer-rail-step" data-step="write">Writing <span data-writer-write-count></span></span>
+    {% if writer_config.image_field %}
+    <span class="wf-writer-rail-step" data-step="images">Images</span>
+    {% endif %}
+    <span class="wf-writer-rail-step" data-step="check">Check</span>
+    <span class="wf-writer-rail-step" data-step="ready">Ready</span>
+    <div class="wf-writer-rail-actions">
+      <button type="button" class="wf-btn sm ghost" data-writer-stop hidden>Stop</button>
+      <button type="button" class="wf-btn sm primary" data-writer-resume hidden>Continue</button>
     </div>
-    <div class="wf-panel-body">
-      <div class="wf-writer-details" data-writer-details></div>
+  </div>
 
-      <div class="wf-field wf-mt-4">
-        <label class="wf-label" for="writer-brief-text">Notes</label>
-        <textarea id="writer-brief-text" class="wf-textarea wf-w-full" rows="14" data-writer-brief
-          placeholder="Paste the brief: what the client needed, what was done, results with numbers, quotes with who said them."></textarea>
-        <div class="wf-field-hint" data-writer-brief-count></div>
-      </div>
+  <div class="wf-writer-status" data-writer-status role="status" aria-live="polite" hidden></div>
 
-      <label class="wf-dropzone wf-writer-dropzone wf-mt-4" data-writer-dropzone>
-        <input type="file" class="wf-dropzone-input" accept=".pdf,.docx,.txt,.md,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown" data-writer-file>
-        <span class="wf-dropzone-frame">
-          <span class="wf-dropzone-title">Add a PDF, Word or text file</span>
-          <span class="wf-dropzone-hint">Its text is added to the notes · up to {{ writer_config.max_brief_mb }} MB</span>
-        </span>
-      </label>
-    </div>
-  </section>
+  <div class="wf-writer-layout">
+    <article class="wf-writer-doc" data-writer-doc aria-label="Draft"></article>
 
-  <section class="wf-panel wf-writer-step" id="writer-plan">
-    <div class="wf-panel-head">
-      <span class="wf-panel-title">2 · Plan</span>
-      <span class="wf-fg-muted wf-t-xs">Approve or edit before anything is written.</span>
-    </div>
-    <div class="wf-panel-body">
-      <div class="wf-writer-actions wf-mt-0">
-        <button type="button" class="wf-btn primary" data-writer-plan>Make a plan</button>
-        <span class="wf-fg-muted wf-t-xs" data-writer-examples></span>
-      </div>
-      <div data-writer-plan-body></div>
-    </div>
-  </section>
+    <aside class="wf-writer-aside">
+      <section class="wf-writer-card is-save" data-writer-save-card>
+        <div class="wf-writer-card-head">Save</div>
+        <div class="wf-writer-card-body">
+          <button type="button" class="wf-btn primary wf-w-full" data-writer-save>Save as draft</button>
+          <div class="wf-field-hint">Creates a new draft entry and opens it. Nothing is published.</div>
+          <div data-writer-save-problems></div>
+        </div>
+      </section>
 
-  <section class="wf-panel wf-writer-step" id="writer-write" data-writer-needs-plan hidden>
-    <div class="wf-panel-head">
-      <span class="wf-panel-title">3 · Write</span>
-      <span class="wf-fg-muted wf-t-xs">Stop any time, edit the text, then continue.</span>
-    </div>
-    <div class="wf-panel-body">
-      <div class="wf-writer-actions wf-mt-0">
-        <button type="button" class="wf-btn primary" data-writer-write-all>Write the empty sections</button>
-        <button type="button" class="wf-btn ghost" data-writer-stop hidden>Stop</button>
-      </div>
-      <div data-writer-sections></div>
-    </div>
-  </section>
+      <section class="wf-writer-card">
+        <div class="wf-writer-card-head">Facts <span class="wf-fg-muted">from the brief</span></div>
+        <div class="wf-writer-card-body" data-writer-details></div>
+      </section>
 
-  {% if writer_config.image_field %}
-  <section class="wf-panel wf-writer-step" id="writer-images" data-writer-needs-plan hidden>
-    <div class="wf-panel-head">
-      <span class="wf-panel-title">4 · Images</span>
-      <span class="wf-fg-muted wf-t-xs">For {{ writer_config.image_field.title }}.</span>
-    </div>
-    <div class="wf-panel-body">
-      <div class="wf-writer-actions wf-mt-0">
-        <button type="button" class="wf-btn" data-writer-suggest>Suggest images</button>
-        <span class="wf-fg-muted wf-t-xs" data-writer-images-note></span>
-      </div>
-      <div class="wf-writer-images" data-writer-suggestions></div>
+      {% if writer_config.image_field %}
+      <section class="wf-writer-card">
+        <div class="wf-writer-card-head">Images <span class="wf-fg-muted">{{ writer_config.image_field.title }}</span></div>
+        <div class="wf-writer-card-body">
+          <div class="wf-writer-images" data-writer-chosen></div>
+          <div class="wf-f wf-gap-2 wf-wrap">
+            <button type="button" class="wf-btn sm" data-writer-suggest>Suggest from the library</button>
+            <label class="wf-btn sm ghost">
+              Upload
+              <input type="file" accept="image/*" hidden data-writer-image-file>
+            </label>
+          </div>
+          <div class="wf-field-hint" data-writer-images-note></div>
+          <div class="wf-writer-images" data-writer-suggestions></div>
+        </div>
+      </section>
+      {% endif %}
 
-      <div class="wf-label wf-mt-4">Chosen</div>
-      <div class="wf-writer-images" data-writer-chosen></div>
+      <section class="wf-writer-card">
+        <div class="wf-writer-card-head">Check <span class="wf-fg-muted" data-writer-check-count></span></div>
+        <div class="wf-writer-card-body">
+          <button type="button" class="wf-btn sm" data-writer-check>Check the draft</button>
+          <div class="wf-field-hint" data-writer-check-note>Banned phrases, copying, numbers and quotes not in the brief, search lengths, language.</div>
+          <div class="wf-writer-issues" data-writer-issues></div>
+        </div>
+      </section>
 
-      <label class="wf-dropzone wf-writer-dropzone wf-mt-4" data-writer-image-drop>
-        <input type="file" class="wf-dropzone-input" accept="image/*" data-writer-image-file>
-        <span class="wf-dropzone-frame">
-          <span class="wf-dropzone-title">Upload an image</span>
-          <span class="wf-dropzone-hint">It goes into the media library and is chosen here</span>
-        </span>
-      </label>
-    </div>
-  </section>
+      <section class="wf-writer-card">
+        <div class="wf-writer-card-head">Brief</div>
+        <div class="wf-writer-card-body">
+          <div class="wf-writer-brief-view" data-writer-brief-view></div>
+          <div class="wf-field-hint" data-writer-examples></div>
+        </div>
+      </section>
+    </aside>
+  </div>
+  {% if ai_launcher %}
+  <script type="application/json" data-writer-launch-config>{{ ai_launcher|tojson }}</script>
   {% endif %}
-
-  <section class="wf-panel wf-writer-step" id="writer-check" data-writer-needs-plan hidden>
-    <div class="wf-panel-head">
-      <span class="wf-panel-title">{{ "5" if writer_config.image_field else "4" }} · Check</span>
-      <span class="wf-fg-muted wf-t-xs">Banned phrases, copying, numbers and quotes not in the brief, search lengths, language.</span>
-    </div>
-    <div class="wf-panel-body">
-      <div class="wf-writer-actions wf-mt-0">
-        <button type="button" class="wf-btn" data-writer-check>Check the draft</button>
-        <span class="wf-fg-muted wf-t-xs" data-writer-check-note></span>
-      </div>
-      <div class="wf-writer-issues" data-writer-issues></div>
-    </div>
-  </section>
-
-  <section class="wf-panel wf-writer-step" id="writer-save" data-writer-needs-plan hidden>
-    <div class="wf-panel-head">
-      <span class="wf-panel-title">{{ "6" if writer_config.image_field else "5" }} · Save</span>
-      <span class="wf-fg-muted wf-t-xs">Saved as a draft. Publishing stays a separate step.</span>
-    </div>
-    <div class="wf-panel-body">
-      <div class="wf-writer-actions wf-mt-0">
-        <button type="button" class="wf-btn primary" data-writer-save>Save as draft</button>
-      </div>
-      <div data-writer-save-problems></div>
-    </div>
-  </section>
-
 </div>
 
 <script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>

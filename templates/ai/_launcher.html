@@ -1,0 +1,14 @@
+{# The "Write with AI" launcher: a floating button that opens the brief
+   composer. Rendered only when the writer can be used on this schema. #}
+{% if ai_launcher %}
+<div class="wf-writer-launch" data-writer-launcher>
+  <button type="button" class="wf-writer-launch-btn" data-writer-launch aria-haspopup="dialog">
+    <svg class="wf-writer-spark" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 1.5 14.2 9.8 22.5 12 14.2 14.2 12 22.5 9.8 14.2 1.5 12 9.8 9.8Z"/>
+      <path class="wf-writer-spark-sm" d="M19.5 1.5 20.3 3.7 22.5 4.5 20.3 5.3 19.5 7.5 18.7 5.3 16.5 4.5 18.7 3.7Z"/>
+    </svg>
+    <span class="wf-writer-launch-label">Write with AI</span>
+  </button>
+  <script type="application/json" data-writer-launch-config>{{ ai_launcher|tojson }}</script>
+</div>
+{% endif %}
