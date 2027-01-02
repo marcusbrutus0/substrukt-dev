@@ -1266,3 +1266,8 @@
 .wf-writer-section:first-child { border-top: 0; margin-top: 0; }
 .wf-writer-section.is-streaming textarea { border-color: var(--accent); }
 .wf-writer-section .wf-writer-actions { margin-top: var(--space-2); }
+.wf-writer-images { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
+.wf-writer-image { margin: 0; border: var(--border-1) solid var(--hairline-dim); display: flex; flex-direction: column; min-width: 0; }
+.wf-writer-image.is-chosen { border-color: var(--accent); }
+.wf-writer-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--bg-sunken); display: block; }
+.wf-writer-image figcaption { padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); }

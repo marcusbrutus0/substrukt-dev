@@ -500,6 +500,121 @@
     showAfterPlan();
   }
 
+
+  // ── Step 4: images ─────────────────────────────────────────────────────
+  function fileUrl(img) {
+    return config.uploads_url + "/file/" + img.hash + "/" + encodeURIComponent(img.filename);
+  }
+
+  function isChosen(hash) {
+    return state.images.some(function (i) { return i.hash === hash; });
+  }
+
+  function choose(img) {
+    var ref = { hash: img.hash, filename: img.filename, mime: img.mime, size: img.size };
+    if (isChosen(img.hash)) return;
+    state.images = config.image_multiple ? state.images.concat([ref]) : [ref];
+    save();
+    renderImages();
+  }
+
+  function unchoose(hash) {
+    state.images = state.images.filter(function (i) { return i.hash !== hash; });
+    save();
+    renderImages();
+  }
+
+  function imageCard(img, extra, action) {
+    return h("figure", { class: "wf-writer-image" + (isChosen(img.hash) ? " is-chosen" : "") }, [
+      h("img", { src: fileUrl(img), alt: img.filename, loading: "lazy" }),
+      h("figcaption", {}, [
+        h("div", { class: "wf-t-xs wf-truncate", text: img.filename }),
+        extra ? h("div", { class: "wf-t-xs wf-fg-muted", text: extra }) : null,
+        action,
+      ]),
+    ]);
+  }
+
+  var lastSuggestions = [];
+  function renderImages() {
+    var box = $("[data-writer-suggestions]");
+    if (!box) return;
+    box.innerHTML = "";
+    lastSuggestions.forEach(function (img) {
+      var chosen = isChosen(img.hash);
+      box.appendChild(imageCard(img, img.reason, h("button", {
+        type: "button", class: "wf-btn sm" + (chosen ? " ghost" : ""), text: chosen ? "Chosen" : "Use",
+        onclick: function () { chosen ? unchoose(img.hash) : choose(img); },
+      })));
+    });
+    var chosenBox = $("[data-writer-chosen]");
+    chosenBox.innerHTML = "";
+    if (!state.images.length) chosenBox.appendChild(h("div", { class: "wf-fg-muted wf-t-xs", text: "None yet." }));
+    state.images.forEach(function (img) {
+      chosenBox.appendChild(imageCard(img, null, h("button", {
+        type: "button", class: "wf-btn sm ghost", text: "Remove",
+        onclick: function () { unchoose(img.hash); },
+      })));
+    });
+  }
+
+  function initImages() {
+    var btn = $("[data-writer-suggest]");
+    if (!btn) return;
+    var note = $("[data-writer-images-note]");
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      status("Looking through the media library… images not seen before are described first.", "busy");
+      postJSON("/images", Object.assign(briefPayload(), {
+        title: state.title, fields: state.fields, sections: state.sections,
+      })).then(function (body) {
+        lastSuggestions = body.suggestions;
+        renderImages();
+        var parts = [];
+        if (body.described_now) parts.push(body.described_now + " new images described");
+        if (body.undescribed_left) parts.push(body.undescribed_left + " still to describe: suggest again to include them");
+        note.textContent = parts.join(" · ");
+        status(body.suggestions.length ? "Suggested " + body.suggestions.length + " images." : "No images in the library fit this entry.");
+      }).catch(function (e) {
+        status(e.message, "error");
+      }).then(function () { btn.disabled = false; });
+    });
+
+    var drop = $("[data-writer-image-drop]");
+    var input = $("[data-writer-image-file]");
+    function upload(file) {
+      if (!file) return;
+      if (file.type.indexOf("image/") !== 0) { status(file.name + " isn't an image.", "error"); return; }
+      drop.classList.add("is-disabled");
+      status("Uploading " + file.name + "…", "busy");
+      var form = new FormData();
+      form.append("file", file);
+      fetch(config.uploads_url, {
+        method: "POST", headers: { "X-CSRF-Token": config.csrf }, body: form,
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (b) {
+          if (!res.ok) throw new Error(errorMessage(res, b));
+          return b;
+        });
+      }).then(function (img) {
+        choose(img);
+        status("Uploaded " + img.filename + ".");
+      }).catch(function (e) {
+        status(e.message, "error");
+      }).then(function () {
+        drop.classList.remove("is-disabled");
+        input.value = "";
+      });
+    }
+    input.addEventListener("change", function () { upload(input.files[0]); });
+    drop.addEventListener("dragover", function (e) { e.preventDefault(); drop.classList.add("is-dragover"); });
+    drop.addEventListener("dragleave", function () { drop.classList.remove("is-dragover"); });
+    drop.addEventListener("drop", function (e) {
+      e.preventDefault(); drop.classList.remove("is-dragover"); upload(e.dataTransfer.files[0]);
+    });
+    renderImages();
+  }
+
   // ── Start over ─────────────────────────────────────────────────────────
   var resetBtn = document.querySelector("[data-writer-reset]");
   if (resetBtn) {
@@ -515,4 +630,5 @@
   initBrief();
   initPlan();
   initWrite();
+  initImages();
 })();

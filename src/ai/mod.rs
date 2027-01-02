@@ -6,6 +6,7 @@
 pub mod brief;
 pub mod call;
 pub mod compose;
+pub mod images;
 pub mod plan;
 pub mod prompt;
 pub mod section;

@@ -20,7 +20,7 @@ use crate::ai::call::AiError;
 use crate::ai::compose::BriefInput;
 use crate::ai::settings::{WriterSettings, field_title};
 use crate::ai::style::{StyleContext, build_style_context};
-use crate::ai::{AiWriter, plan, section};
+use crate::ai::{AiWriter, images, plan, section};
 use crate::app_context::AppContext;
 use crate::auth;
 use crate::routes::error_response_with_nav;
@@ -35,6 +35,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{schema_slug}/brief", post(extract_brief))
         .route("/{schema_slug}/plan", post(make_plan))
         .route("/{schema_slug}/section", post(write_section))
+        .route("/{schema_slug}/images", post(suggest_images))
 }
 
 /// A schema the writer can be used on.
@@ -175,6 +176,11 @@ fn page_config(app_slug: &str, target: &WriterTarget, csrf_token: &str) -> Value
         "seo_title_field": opt(&s.seo_title_field),
         "seo_description_field": opt(&s.seo_description_field),
         "image_field": opt(&s.image_field),
+        "image_multiple": s.image_field.as_ref().is_some_and(|f| {
+            schema.schema.get("properties").and_then(|p| p.get(f)).and_then(|d| d.get("type"))
+                == Some(&json!("array"))
+        }),
+        "uploads_url": format!("/apps/{app_slug}/uploads"),
         "max_brief_mb": brief::MAX_BRIEF_FILE_BYTES / (1024 * 1024),
     })
 }
@@ -436,4 +442,114 @@ async fn write_section(
     Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct ImagesBody {
+    #[serde(flatten)]
+    input: BriefInput,
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    fields: serde_json::Map<String, Value>,
+    #[serde(default)]
+    sections: serde_json::Map<String, Value>,
+}
+
+/// Describes library images that have no description yet (a batch at a
+/// time), then suggests the ones that suit the draft.
+async fn suggest_images(
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    Json(body): Json<ImagesBody>,
+) -> Response {
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => return json_error(status, message),
+    };
+    if target.settings.image_field.is_none() {
+        return json_error(
+            StatusCode::NOT_FOUND,
+            "This schema has no image field for the writer.",
+        );
+    }
+    let writer = writer(&state);
+    let mut library = match images::library(&state.pool, app.app.id).await {
+        Ok(l) => l,
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+
+    let uploads_dir = state.config.app_uploads_dir(&app.app.slug);
+    let todo: Vec<images::LibraryImage> = library
+        .iter()
+        .filter(|i| i.description.is_none() && i.describable())
+        .take(images::DESCRIBE_PER_REQUEST)
+        .cloned()
+        .collect();
+    let mut described_now = 0;
+    for batch in todo.chunks(images::DESCRIBE_BATCH) {
+        let (pairs, _usage) = match images::describe_batch(writer, &uploads_dir, batch).await {
+            Ok(r) => r,
+            Err(e) => return ai_error(&e),
+        };
+        for (hash, description) in pairs {
+            if let Err(e) = images::save_description(
+                &state.pool,
+                app.app.id,
+                &hash,
+                &description,
+                &writer.model,
+            )
+            .await
+            {
+                tracing::warn!("Failed to store an image description: {e}");
+            }
+            if let Some(img) = library.iter_mut().find(|i| i.hash == hash) {
+                img.description = Some(description);
+            }
+            described_now += 1;
+        }
+    }
+    let undescribed_left = library
+        .iter()
+        .filter(|i| i.description.is_none() && i.describable())
+        .count();
+
+    let details = body.input.details_value();
+    let mut parts: Vec<(&str, &Value)> = Vec::new();
+    if let Some(obj) = details.as_object() {
+        parts.extend(obj.iter().map(|(k, v)| (k.as_str(), v)));
+    }
+    parts.extend(body.fields.iter().map(|(k, v)| (k.as_str(), v)));
+    parts.extend(body.sections.iter().map(|(k, v)| (k.as_str(), v)));
+    let draft = images::draft_text(&body.title, &parts);
+
+    let suggestions = match images::suggest(writer, &draft, &library).await {
+        Ok((s, _usage)) => s,
+        Err(e) => return ai_error(&e),
+    };
+    let app_slug = &app.app.slug;
+    let suggestions: Vec<Value> = suggestions
+        .iter()
+        .filter_map(|s| {
+            let img = library.iter().find(|i| i.hash == s.hash)?;
+            Some(json!({
+                "hash": img.hash,
+                "filename": img.filename,
+                "mime": img.mime,
+                "size": img.size,
+                "url": format!("/apps/{app_slug}/uploads/file/{}/{}", img.hash, img.filename),
+                "reason": s.reason,
+            }))
+        })
+        .collect();
+    Json(json!({
+        "suggestions": suggestions,
+        "described_now": described_now,
+        "undescribed_left": undescribed_left,
+        "library_size": library.len(),
+    }))
+    .into_response()
 }

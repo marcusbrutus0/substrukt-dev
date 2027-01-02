@@ -64,6 +64,33 @@
       <div data-writer-sections></div>
     </div>
   </section>
+
+  {% if writer_config.image_field %}
+  <section class="wf-panel wf-writer-step" id="writer-images" data-writer-needs-plan hidden>
+    <div class="wf-panel-head">
+      <span class="wf-panel-title">4 · Images</span>
+      <span class="wf-fg-muted wf-t-xs">For {{ writer_config.image_field.title }}.</span>
+    </div>
+    <div class="wf-panel-body">
+      <div class="wf-writer-actions wf-mt-0">
+        <button type="button" class="wf-btn" data-writer-suggest>Suggest images</button>
+        <span class="wf-fg-muted wf-t-xs" data-writer-images-note></span>
+      </div>
+      <div class="wf-writer-images" data-writer-suggestions></div>
+
+      <div class="wf-label wf-mt-4">Chosen</div>
+      <div class="wf-writer-images" data-writer-chosen></div>
+
+      <label class="wf-dropzone wf-writer-dropzone wf-mt-4" data-writer-image-drop>
+        <input type="file" class="wf-dropzone-input" accept="image/*" data-writer-image-file>
+        <span class="wf-dropzone-frame">
+          <span class="wf-dropzone-title">Upload an image</span>
+          <span class="wf-dropzone-hint">It goes into the media library and is chosen here</span>
+        </span>
+      </label>
+    </div>
+  </section>
+  {% endif %}
 </div>
 
 <script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>
