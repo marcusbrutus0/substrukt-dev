@@ -3,6 +3,10 @@
 //! The feature is off unless `ANTHROPIC_API_KEY` is set. With no key there is
 //! no client in the app state and the widget is not rendered.
 
+pub mod prompt;
+pub mod settings;
+pub mod style;
+
 use std::fmt;
 use std::time::Duration;
 
