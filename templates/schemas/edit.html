@@ -49,7 +49,7 @@
 
 <div class="wf-panel">
   <div class="wf-panel-body">
-    <form id="schema-form" method="post" action="{% if is_new %}/apps/{{ app.slug }}/schemas/new{% else %}/apps/{{ app.slug }}/schemas/{{ slug }}{% endif %}">
+    <form id="schema-form" method="post" hx-boost="false" action="{% if is_new %}/apps/{{ app.slug }}/schemas/new{% else %}/apps/{{ app.slug }}/schemas/{{ slug }}{% endif %}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" id="schema_json" name="schema_json" value="">
       <div class="wf-mb-4">
