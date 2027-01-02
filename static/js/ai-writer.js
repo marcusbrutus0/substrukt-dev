@@ -686,6 +686,49 @@
     });
   }
 
+
+  // ── Step 6: save ───────────────────────────────────────────────────────
+  function initSave() {
+    var btn = $("[data-writer-save]");
+    var box = $("[data-writer-save-problems]");
+    btn.addEventListener("click", function () {
+      if (running) return;
+      var payload = Object.assign(draftPayload(), { images: state.images });
+      if (state.checked !== JSON.stringify(draftPayload())
+          && !confirm("This version hasn't been checked. Save it as a draft anyway?")) return;
+      btn.disabled = true;
+      box.innerHTML = "";
+      status("Saving…", "busy");
+      fetch(config.base + "/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": config.csrf },
+        body: JSON.stringify(payload),
+      }).then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (body) {
+          if (!res.ok) {
+            var err = new Error(errorMessage(res, body));
+            err.problems = body && body.problems;
+            throw err;
+          }
+          return body;
+        });
+      }).then(function (body) {
+        clearTimeout(saveTimer);
+        try { localStorage.removeItem(storeKey); } catch (e) { /* ignore */ }
+        status("Saved as a draft. Opening it…");
+        window.location.href = body.edit_url;
+      }).catch(function (e) {
+        status("Not saved.", "error");
+        var problems = e.problems && e.problems.length ? e.problems : [e.message];
+        box.appendChild(h("div", { class: "wf-alert err wf-mt-3" }, [
+          h("div", { class: "wf-alert-bar" }),
+          h("div", {}, problems.map(function (p) { return h("div", { text: p }); })),
+        ]));
+        btn.disabled = false;
+      });
+    });
+  }
+
   // ── Start over ─────────────────────────────────────────────────────────
   var resetBtn = document.querySelector("[data-writer-reset]");
   if (resetBtn) {
@@ -703,4 +746,5 @@
   initWrite();
   initImages();
   initCheck();
+  initSave();
 })();

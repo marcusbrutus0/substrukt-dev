@@ -791,7 +791,8 @@ fn patch_upload_types_recursive(schema: &mut Value) {
     }
 }
 
-fn generate_entry_id(schema: &SchemaFile, data: &Value) -> String {
+/// The id a new directory-mode entry gets from its data.
+pub fn generate_entry_id(schema: &SchemaFile, data: &Value) -> String {
     // Try to use the id_field from meta, or find a suitable string field.
     // Prefer well-known naming fields (title, name, label, etc.) over
     // alphabetical iteration, which would pick "body" before "title".

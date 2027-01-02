@@ -21,7 +21,7 @@ use crate::ai::compose::BriefInput;
 use crate::ai::compose::Draft;
 use crate::ai::settings::{WriterSettings, field_title};
 use crate::ai::style::{StyleContext, build_style_context};
-use crate::ai::{AiWriter, checks, images, plan, section};
+use crate::ai::{AiWriter, checks, images, plan, save, section};
 use crate::app_context::AppContext;
 use crate::auth;
 use crate::routes::error_response_with_nav;
@@ -38,6 +38,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{schema_slug}/section", post(write_section))
         .route("/{schema_slug}/images", post(suggest_images))
         .route("/{schema_slug}/check", post(check_draft))
+        .route("/{schema_slug}/save", post(save_draft))
 }
 
 /// A schema the writer can be used on.
@@ -620,4 +621,88 @@ async fn check_draft(
         }
     }
     Json(json!({ "issues": issues, "review_error": review_error })).into_response()
+}
+
+/// Saves the draft as a new entry with status draft. This is the only step
+/// that writes content.
+async fn save_draft(
+    Extension(user): Extension<allowthem_core::User>,
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    Json(body): Json<save::SaveRequest>,
+) -> Response {
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => return json_error(status, message),
+    };
+    let mut data = match save::build_entry(&target.schema, &target.settings, &body) {
+        Ok(d) => d,
+        Err(problems) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({ "error": problems.join(" "), "problems": problems })),
+            )
+                .into_response();
+        }
+    };
+
+    let content_dir = state.config.app_content_dir(&app.app.slug);
+    let entry_dir = content_dir.join(&target.schema.meta.slug);
+    let id = save::choose_id(&target.schema, &mut data, |id| {
+        entry_dir.join(format!("{id}.json")).exists()
+    });
+
+    let ctx = crate::content::ValidationContext {
+        entry_id: None,
+        target_status: "draft",
+        cache: &state.cache,
+        app_slug: &app.app.slug,
+        schema_slug: &schema_slug,
+    };
+    if let Err(errors) = crate::content::validate_content(&target.schema, &data, &ctx) {
+        let problems: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({ "error": problems.join(" "), "problems": problems })),
+        )
+            .into_response();
+    }
+
+    let hashes = crate::uploads::extract_upload_hashes(&data);
+    let id = match crate::content::save_entry(&content_dir, &target.schema, id.as_deref(), data) {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::error!("Write with AI save error: {e}");
+            return json_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The draft couldn't be saved.",
+            );
+        }
+    };
+    crate::cache::reload_entry(
+        &state.cache,
+        &state.etag_cache,
+        &content_dir,
+        &target.schema,
+        &id,
+        &app.app.slug,
+    );
+    let _ =
+        crate::uploads::db_update_references(&state.pool, app.app.id, &schema_slug, &id, &hashes)
+            .await;
+    state.audit.log_with_app(
+        &user.id.to_string(),
+        "content_create",
+        "content",
+        &format!("{schema_slug}/{id}"),
+        Some("Write with AI, saved as draft"),
+        Some(app.app.id),
+    );
+    Json(json!({
+        "id": id,
+        "edit_url": format!("/apps/{}/content/{schema_slug}/{id}/edit", app.app.slug),
+    }))
+    .into_response()
 }

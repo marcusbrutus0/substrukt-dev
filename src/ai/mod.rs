@@ -10,6 +10,7 @@ pub mod compose;
 pub mod images;
 pub mod plan;
 pub mod prompt;
+pub mod save;
 pub mod section;
 pub mod settings;
 pub mod style;

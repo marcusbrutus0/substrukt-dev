@@ -106,6 +106,19 @@
     </div>
   </section>
 
+  <section class="wf-panel wf-writer-step" id="writer-save" data-writer-needs-plan hidden>
+    <div class="wf-panel-head">
+      <span class="wf-panel-title">{{ "6" if writer_config.image_field else "5" }} · Save</span>
+      <span class="wf-fg-muted wf-t-xs">Saved as a draft. Publishing stays a separate step.</span>
+    </div>
+    <div class="wf-panel-body">
+      <div class="wf-writer-actions wf-mt-0">
+        <button type="button" class="wf-btn primary" data-writer-save>Save as draft</button>
+      </div>
+      <div data-writer-save-problems></div>
+    </div>
+  </section>
+
 </div>
 
 <script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>
