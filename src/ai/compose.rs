@@ -128,3 +128,43 @@ pub fn brief_blocks(schema: &SchemaFile, settings: &WriterSettings, input: &Brie
         data_block("brief", &[], &notes)
     )
 }
+
+/// The draft as the page has it: title, short fields and sections.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct Draft {
+    #[serde(default)]
+    pub title: String,
+    /// The plan's short fields, as edited.
+    #[serde(default)]
+    pub fields: Map<String, Value>,
+    /// Section text, as edited.
+    #[serde(default)]
+    pub sections: Map<String, Value>,
+}
+
+impl Draft {
+    /// Every written field the writer manages, in order, as `(field, text)`:
+    /// the title, the short fields, then the sections. Empty fields are left
+    /// out, and so are names the schema's writer settings don't use.
+    pub fn texts(&self, schema: &SchemaFile, settings: &WriterSettings) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Some(title_field) = settings.title(schema)
+            && !self.title.trim().is_empty()
+        {
+            out.push((title_field, self.title.trim().to_string()));
+        }
+        for f in super::plan::plan_output_fields(settings) {
+            let t = self.fields.get(&f).map(value_text).unwrap_or_default();
+            if !t.is_empty() {
+                out.push((f, t));
+            }
+        }
+        for f in settings.section_fields(schema) {
+            let t = self.sections.get(&f).map(value_text).unwrap_or_default();
+            if !t.is_empty() {
+                out.push((f, t));
+            }
+        }
+        out
+    }
+}

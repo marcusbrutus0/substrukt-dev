@@ -1271,3 +1271,14 @@
 .wf-writer-image.is-chosen { border-color: var(--accent); }
 .wf-writer-image img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: var(--bg-sunken); display: block; }
 .wf-writer-image figcaption { padding: var(--space-2); display: flex; flex-direction: column; gap: var(--space-1); }
+.wf-writer-issues { display: flex; flex-direction: column; gap: var(--space-2); margin-top: var(--space-3); }
+.wf-writer-issue {
+  display: flex; align-items: flex-start; gap: var(--space-3); width: 100%;
+  padding: var(--space-3); text-align: left; cursor: pointer;
+  background: var(--bg); color: var(--fg); font: inherit;
+  border: var(--border-1) solid var(--hairline-dim);
+}
+.wf-writer-issue:hover { border-color: var(--accent); }
+.wf-writer-issue .wf-tag { flex-shrink: 0; }
+.wf-writer-issue-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; }
+.wf-writer-issue-body q { font-style: italic; overflow-wrap: anywhere; }

@@ -615,6 +615,77 @@
     renderImages();
   }
 
+
+  // ── Step 5: check ──────────────────────────────────────────────────────
+  var KIND_LABELS = {
+    banned_phrase: "Banned phrase", copied: "Copied", number: "Number not in brief",
+    quote: "Quote not in brief", length: "Too long", language: "Language", fact: "Not in brief",
+  };
+  var KIND_TONE = { banned_phrase: "err", copied: "err", number: "err", quote: "err", fact: "err", length: "warn", language: "warn" };
+
+  function fieldTitle(name) {
+    var all = config.sections.concat(planFieldInfos(), config.title_field ? [config.title_field] : []);
+    var hit = all.filter(function (f) { return f.name === name; })[0];
+    return hit ? hit.title : name;
+  }
+
+  function fieldElement(name) {
+    if (config.title_field && name === config.title_field.name) return document.getElementById("writer-plan-" + name);
+    return document.getElementById("writer-section-" + name) || document.getElementById("writer-plan-" + name);
+  }
+
+  function showIssue(issue) {
+    var el = fieldElement(issue.field);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.focus();
+    var at = el.value.indexOf(issue.text);
+    if (at < 0) at = el.value.toLowerCase().indexOf(issue.text.toLowerCase());
+    if (at >= 0) el.setSelectionRange(at, at + issue.text.length);
+  }
+
+  function draftPayload() {
+    return Object.assign(briefPayload(), { title: state.title, fields: state.fields, sections: state.sections });
+  }
+
+  function renderIssues(issues) {
+    var box = $("[data-writer-issues]");
+    box.innerHTML = "";
+    if (!issues) return;
+    if (!issues.length) {
+      box.appendChild(h("div", { class: "wf-alert ok wf-mt-3" }, [h("div", { class: "wf-alert-bar" }), h("div", { text: "No problems found." })]));
+      return;
+    }
+    issues.forEach(function (issue) {
+      box.appendChild(h("button", { type: "button", class: "wf-writer-issue", onclick: function () { showIssue(issue); } }, [
+        h("span", { class: "wf-tag " + (KIND_TONE[issue.kind] || ""), text: KIND_LABELS[issue.kind] || issue.kind }),
+        h("span", { class: "wf-writer-issue-body" }, [
+          h("span", { class: "wf-t-xs wf-fg-muted", text: fieldTitle(issue.field) }),
+          h("q", { text: issue.text.length > 160 ? issue.text.slice(0, 160) + "…" : issue.text }),
+          h("span", { text: issue.message }),
+        ]),
+      ]));
+    });
+  }
+
+  function initCheck() {
+    var btn = $("[data-writer-check]");
+    var note = $("[data-writer-check-note]");
+    btn.addEventListener("click", function () {
+      btn.disabled = true;
+      status("Checking the draft…", "busy");
+      postJSON("/check", draftPayload()).then(function (body) {
+        state.checked = JSON.stringify(draftPayload());
+        save();
+        renderIssues(body.issues);
+        note.textContent = body.review_error ? "Claude's review failed: " + body.review_error : "";
+        status(body.issues.length ? body.issues.length + " things to look at." : "No problems found.");
+      }).catch(function (e) {
+        status(e.message, "error");
+      }).then(function () { btn.disabled = false; });
+    });
+  }
+
   // ── Start over ─────────────────────────────────────────────────────────
   var resetBtn = document.querySelector("[data-writer-reset]");
   if (resetBtn) {
@@ -631,4 +702,5 @@
   initPlan();
   initWrite();
   initImages();
+  initCheck();
 })();

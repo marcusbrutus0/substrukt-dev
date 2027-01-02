@@ -91,6 +91,21 @@
     </div>
   </section>
   {% endif %}
+
+  <section class="wf-panel wf-writer-step" id="writer-check" data-writer-needs-plan hidden>
+    <div class="wf-panel-head">
+      <span class="wf-panel-title">{{ "5" if writer_config.image_field else "4" }} · Check</span>
+      <span class="wf-fg-muted wf-t-xs">Banned phrases, copying, numbers and quotes not in the brief, search lengths, language.</span>
+    </div>
+    <div class="wf-panel-body">
+      <div class="wf-writer-actions wf-mt-0">
+        <button type="button" class="wf-btn" data-writer-check>Check the draft</button>
+        <span class="wf-fg-muted wf-t-xs" data-writer-check-note></span>
+      </div>
+      <div class="wf-writer-issues" data-writer-issues></div>
+    </div>
+  </section>
+
 </div>
 
 <script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>

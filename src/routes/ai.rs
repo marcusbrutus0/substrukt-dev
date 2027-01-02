@@ -18,9 +18,10 @@ use tower_sessions::Session;
 use crate::ai::brief;
 use crate::ai::call::AiError;
 use crate::ai::compose::BriefInput;
+use crate::ai::compose::Draft;
 use crate::ai::settings::{WriterSettings, field_title};
 use crate::ai::style::{StyleContext, build_style_context};
-use crate::ai::{AiWriter, images, plan, section};
+use crate::ai::{AiWriter, checks, images, plan, section};
 use crate::app_context::AppContext;
 use crate::auth;
 use crate::routes::error_response_with_nav;
@@ -36,6 +37,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{schema_slug}/plan", post(make_plan))
         .route("/{schema_slug}/section", post(write_section))
         .route("/{schema_slug}/images", post(suggest_images))
+        .route("/{schema_slug}/check", post(check_draft))
 }
 
 /// A schema the writer can be used on.
@@ -552,4 +554,70 @@ async fn suggest_images(
         "library_size": library.len(),
     }))
     .into_response()
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(serde::Deserialize)]
+struct CheckBody {
+    #[serde(flatten)]
+    input: BriefInput,
+    #[serde(flatten)]
+    draft: Draft,
+    #[serde(default)]
+    exclude_id: Option<String>,
+    /// Also ask Claude to review language and claims.
+    #[serde(default = "default_true")]
+    review: bool,
+}
+
+/// Checks the draft: the local checks always, and Claude's review if asked.
+/// A failed review still returns the local results.
+async fn check_draft(
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    Json(body): Json<CheckBody>,
+) -> Response {
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => return json_error(status, message),
+    };
+    let content_dir = state.config.app_content_dir(&app.app.slug);
+    let entries = match crate::content::list_entries(&content_dir, &target.schema) {
+        Ok(e) => e,
+        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    };
+    let others = checks::other_entry_texts(
+        &entries,
+        &target.schema,
+        &target.settings,
+        body.exclude_id.as_deref(),
+    );
+    let mut issues = checks::local_checks(
+        &target.schema,
+        &target.settings,
+        &body.draft,
+        &body.input,
+        &others,
+    );
+    let mut review_error = None;
+    if body.review {
+        match checks::review(
+            writer(&state),
+            &target.schema,
+            &target.settings,
+            &body.draft,
+            &body.input,
+        )
+        .await
+        {
+            Ok((found, _usage)) => issues.extend(found),
+            Err(e) => review_error = Some(e.to_string()),
+        }
+    }
+    Json(json!({ "issues": issues, "review_error": review_error })).into_response()
 }
