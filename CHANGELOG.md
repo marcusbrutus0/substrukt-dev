@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.16.1
+
+### Features
+
+- **Write with AI** is now a floating button that opens a brief composer:
+  type or paste the brief, attach documents and images, and send. The draft
+  page builds the whole entry by itself, starting with the detail fields
+  picked out of the brief, and ends on a readable draft to check and save.
+  What the editor types can also ask for a focus, tone or length.
+
+### Bug Fixes
+
+- Saving a schema after reaching the editor through the admin sent an empty
+  schema and failed with "Invalid JSON: EOF". The schema form now submits
+  without htmx.
+
 ## v0.16.0
 
 ### Features

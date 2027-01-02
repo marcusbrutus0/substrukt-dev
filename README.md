@@ -103,7 +103,7 @@ An optional writer drafts a whole entry in the style of the published ones, usin
 | `SUBSTRUKT_AI_REQUESTS_PER_HOUR` | `30` | Writer actions one user may start per hour |
 | `SUBSTRUKT_AI_DAILY_BUDGET_USD` | `2` | Spend across all users per UTC day; further actions are refused |
 
-Editors and admins can use it; viewers can't. The writer takes a brief (typed notes, or text from an uploaded PDF, Word or text file), suggests a plan, writes each section live (stop, edit, continue, revise), suggests images from the media library, checks the draft, and saves it as a **draft** entry. It never publishes, and nothing is written to the content store until Save. Each model call is logged with its tokens and cost in the `ai_usage` table and the audit log, without any brief or draft text.
+Editors and admins can use it; viewers can't. A **Write with AI** button floats on the collection list and the new-entry page. It opens a composer: type or paste the brief, attach PDF, Word or text files and images, and send. The draft page then builds the entry by itself: it picks the detail fields out of the brief (only what the brief states; the rest is flagged), plans the title and short fields, writes each section live, uses the attached images or suggests some from the media library, and checks the draft. You can stop at any step, edit anything, ask for a change to one section, and continue. Save creates a **draft** entry; the writer never publishes, and nothing is written to the content store until Save. A full draft takes about eight model calls, which counts towards the hourly limit. Each call is logged with its tokens and cost in the `ai_usage` table and the audit log, without any brief or draft text.
 
 ### Commands
 
