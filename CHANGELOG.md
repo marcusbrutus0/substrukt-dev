@@ -1,5 +1,24 @@
 # Changelog
 
+## v0.16.0
+
+### Features
+
+- **Write with AI**: an optional writer that drafts a whole entry in the
+  house style of the published ones, using Claude. Turn it on with
+  `ANTHROPIC_API_KEY` and an `ai` block in a schema's `x-substrukt` settings.
+  It takes a brief (notes, or a PDF, Word or text file), plans titles, short
+  fields and section outlines for approval, writes each section live with
+  stop, continue, revise and undo, suggests images from the media library
+  (each image is described once and the description kept), and checks the
+  draft for banned phrases, copying from other entries, numbers and quotes
+  not in the brief, search field lengths, language and unsupported claims.
+  Saving always creates a draft; the writer never publishes.
+- Editors and admins only, with a per-user hourly limit
+  (`SUBSTRUKT_AI_REQUESTS_PER_HOUR`), a daily spend cap
+  (`SUBSTRUKT_AI_DAILY_BUDGET_USD`) and a usage log of tokens and cost with
+  no content in it.
+
 ## v0.14.6
 
 ### Bug Fixes

@@ -92,6 +92,19 @@ Deployment webhooks are configured through the web UI per app (Settings > Deploy
 
 S3 backup credentials are configured via environment variables (`S3_BUCKET`, `S3_REGION`, `S3_ENDPOINT`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`). Backup frequency and retention are managed through the web UI (Settings > Backups).
 
+### Write with AI
+
+An optional writer drafts a whole entry in the style of the published ones, using Claude. It is off unless `ANTHROPIC_API_KEY` is set, and it only appears on schemas that have an `ai` block (see [Schema format](#write-with-ai-settings)).
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ANTHROPIC_API_KEY` | unset | Turns the writer on |
+| `SUBSTRUKT_AI_MODEL` | `claude-opus-5-5` | Claude model to use |
+| `SUBSTRUKT_AI_REQUESTS_PER_HOUR` | `30` | Writer actions one user may start per hour |
+| `SUBSTRUKT_AI_DAILY_BUDGET_USD` | `2` | Spend across all users per UTC day; further actions are refused |
+
+Editors and admins can use it; viewers can't. The writer takes a brief (typed notes, or text from an uploaded PDF, Word or text file), suggests a plan, writes each section live (stop, edit, continue, revise), suggests images from the media library, checks the draft, and saves it as a **draft** entry. It never publishes, and nothing is written to the content store until Save. Each model call is logged with its tokens and cost in the `ai_usage` table and the audit log, without any brief or draft text.
+
 ### Commands
 
 ```
@@ -203,6 +216,48 @@ Schemas are standard JSON Schema with an `x-substrukt` extension:
   "required": ["title"]
 }
 ```
+
+### Write with AI settings
+
+Add an `ai` block to `x-substrukt` to offer the writer on a collection. Every field named must exist in the schema.
+
+```json
+"x-substrukt": {
+  "title": "Case Studies", "slug": "case-studies", "storage": "directory", "id_field": "slug",
+  "ai": {
+    "brand_field": "brand",
+    "tag_fields": ["project_types", "industry", "region"],
+    "details": ["brand", "project_types", "industry", "region", "year"],
+    "title_field": "title",
+    "plan_fields": ["sub_headline", "overview_text"],
+    "sections": ["challenge", "strategy", "execution", "outcome"],
+    "quote_field": "pull_quote",
+    "seo_title_field": "seo_title",
+    "seo_description_field": "seo_description",
+    "image_field": "assets",
+    "examples": 3,
+    "guide": {
+      "notes": "Short sentences. British spelling.",
+      "banned_phrases": ["game changer", "leverage"],
+      "spellings": ["L'Oréal", "GitHub Copilot"]
+    }
+  }
+}
+```
+
+| Key | Meaning |
+|-----|---------|
+| `brand_field`, `tag_fields` | Comma-separated fields used to pick the published entries most like the new one (shared brand first, then shared tags) as style examples |
+| `details` | Fields the user fills in as facts. Default: the brand and tag fields |
+| `title_field` | Gets three suggestions in the plan. Default: `title` |
+| `plan_fields` | Short fields the plan fills in |
+| `sections` | Long fields written one at a time, live. Default: every `textarea` field not used elsewhere |
+| `quote_field` | Must appear word for word in the brief; saving is refused otherwise |
+| `seo_title_field`, `seo_description_field` | Flagged over 60 and 160 characters |
+| `image_field` | Upload field (single or list) for chosen images |
+| `example_fields` | Fields shown from each example. Default: every string field |
+| `examples` | How many examples to use, 1 to 5. Default: 3 |
+| `guide` | House style notes, banned phrases (always flagged, whole words, any case) and name spellings |
 
 ### Storage modes
 

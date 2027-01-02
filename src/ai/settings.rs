@@ -1,6 +1,7 @@
 //! Per-schema writer settings, read from the schema's `x-substrukt.ai` block.
 //!
-//! A schema without the block doesn't get the writer. Example:
+//! A schema without the block doesn't get the writer. See the README's "Write
+//! with AI settings" for every key; a short example:
 //!
 //! ```json
 //! "x-substrukt": {
@@ -8,12 +9,8 @@
 //!   "ai": {
 //!     "brand_field": "brand",
 //!     "tag_fields": ["project_types", "industry", "region"],
-//!     "examples": 3,
-//!     "guide": {
-//!       "notes": "Short sentences. British spelling.",
-//!       "banned_phrases": ["game changer", "leverage"],
-//!       "spellings": ["L'Oréal", "GitHub Copilot"]
-//!     }
+//!     "sections": ["challenge", "outcome"],
+//!     "guide": { "banned_phrases": ["game changer"], "spellings": ["L'Oréal"] }
 //!   }
 //! }
 //! ```

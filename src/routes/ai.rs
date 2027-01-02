@@ -104,6 +104,7 @@ pub(crate) fn writer(state: &AppState) -> &AiWriter {
 }
 
 /// The house style for a new entry with these details.
+#[allow(clippy::result_large_err)]
 pub(crate) fn style_for(
     state: &AppState,
     app: &AppContext,

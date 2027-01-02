@@ -1282,3 +1282,4 @@
 .wf-writer-issue .wf-tag { flex-shrink: 0; }
 .wf-writer-issue-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 12px; }
 .wf-writer-issue-body q { font-style: italic; overflow-wrap: anywhere; }
+.wf-writer .wf-mt-0 { margin-top: 0; }

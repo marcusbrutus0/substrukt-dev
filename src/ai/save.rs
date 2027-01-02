@@ -101,9 +101,7 @@ pub fn build_entry(
     }
     if let Some(id_field) = &schema.meta.id_field
         && prop(schema, id_field).is_some()
-        && !data
-            .get(id_field)
-            .is_some_and(|v| !value_text(v).is_empty())
+        && data.get(id_field).is_none_or(|v| value_text(v).is_empty())
         && !req.draft.title.trim().is_empty()
     {
         let slug = slug::slugify(req.draft.title.trim());
@@ -120,7 +118,7 @@ pub fn build_entry(
         .map(|r| r.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     for field in required {
-        if !data.get(field).is_some_and(|v| !value_text(v).is_empty()) {
+        if data.get(field).is_none_or(|v| value_text(v).is_empty()) {
             problems.push(format!(
                 "{} is missing. Add it before saving.",
                 field_title(schema, field)
