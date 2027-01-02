@@ -16,7 +16,11 @@ use serde_json::{Value, json};
 use tower_sessions::Session;
 
 use crate::ai::brief;
+use crate::ai::call::AiError;
+use crate::ai::compose::BriefInput;
 use crate::ai::settings::{WriterSettings, field_title};
+use crate::ai::style::{StyleContext, build_style_context};
+use crate::ai::{AiWriter, plan};
 use crate::app_context::AppContext;
 use crate::auth;
 use crate::routes::error_response_with_nav;
@@ -29,6 +33,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/{schema_slug}", get(writer_page))
         .route("/{schema_slug}/brief", post(extract_brief))
+        .route("/{schema_slug}/plan", post(make_plan))
 }
 
 /// A schema the writer can be used on.
@@ -75,6 +80,44 @@ pub(crate) fn load_target(
             "Write with AI isn't set up for this schema.".into(),
         )),
         Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+pub(crate) fn ai_error(e: &AiError) -> Response {
+    json_error(
+        StatusCode::from_u16(e.status()).unwrap_or(StatusCode::BAD_GATEWAY),
+        e.to_string(),
+    )
+}
+
+pub(crate) fn writer(state: &AppState) -> &AiWriter {
+    state
+        .ai
+        .as_ref()
+        .expect("load_target checks the writer is on")
+}
+
+/// The house style for a new entry with these details.
+pub(crate) fn style_for(
+    state: &AppState,
+    app: &AppContext,
+    target: &WriterTarget,
+    input: &BriefInput,
+    exclude_id: Option<&str>,
+) -> Result<StyleContext, Response> {
+    let content_dir = state.config.app_content_dir(&app.app.slug);
+    match build_style_context(
+        &content_dir,
+        &target.schema,
+        &input.details_value(),
+        exclude_id,
+    ) {
+        Ok(Some(style)) => Ok(style),
+        Ok(None) => Err(json_error(
+            StatusCode::NOT_FOUND,
+            "Write with AI isn't set up for this schema.",
+        )),
+        Err(e) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
     }
 }
 
@@ -263,5 +306,58 @@ async fn extract_brief(
             StatusCode::INTERNAL_SERVER_ERROR,
             "The file couldn't be read.",
         ),
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct PlanBody {
+    #[serde(flatten)]
+    input: BriefInput,
+    /// The entry being rewritten, which is never its own example.
+    #[serde(default)]
+    exclude_id: Option<String>,
+}
+
+/// Suggests titles, the short fields and section outlines.
+async fn make_plan(
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    Json(body): Json<PlanBody>,
+) -> Response {
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => return json_error(status, message),
+    };
+    if body.input.is_empty() {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Add the details or some notes first.",
+        );
+    }
+    let style = match style_for(
+        &state,
+        &app,
+        &target,
+        &body.input,
+        body.exclude_id.as_deref(),
+    ) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+    match plan::make_plan(
+        writer(&state),
+        &target.schema,
+        &target.settings,
+        &style,
+        &body.input,
+    )
+    .await
+    {
+        Ok((plan, _usage)) => {
+            Json(json!({ "plan": plan, "examples": style.example_ids })).into_response()
+        }
+        Err(e) => ai_error(&e),
     }
 }

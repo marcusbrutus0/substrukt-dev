@@ -201,6 +201,110 @@
     });
   }
 
+
+  // ── Step 2: plan ───────────────────────────────────────────────────────
+  // The short fields the plan fills: plan fields, pull quote, search fields.
+  function planFieldInfos() {
+    var out = [];
+    var seen = {};
+    config.plan_fields
+      .concat([config.quote_field, config.seo_title_field, config.seo_description_field])
+      .forEach(function (info) {
+        if (info && !seen[info.name]) { seen[info.name] = true; out.push(info); }
+      });
+    return out;
+  }
+
+  var LIMITS = {};
+  if (config.seo_title_field) LIMITS[config.seo_title_field.name] = 60;
+  if (config.seo_description_field) LIMITS[config.seo_description_field.name] = 160;
+
+  function counter(input, limit) {
+    var el = h("div", { class: "wf-field-hint" });
+    function update() {
+      var n = input.value.length;
+      el.textContent = n + " / " + limit + " characters";
+      el.classList.toggle("wf-writer-over", n > limit);
+    }
+    input.addEventListener("input", update);
+    update();
+    return el;
+  }
+
+  function renderPlan() {
+    var body = $("[data-writer-plan-body]");
+    body.innerHTML = "";
+    $("[data-writer-examples]").textContent = state.examples.length
+      ? "House style from: " + state.examples.join(", ") : "";
+    if (!state.plan) return;
+
+    if (config.title_field) {
+      var titleInput = fieldInput(config.title_field, state.title, function (v) {
+        state.title = v; save();
+      }, { prefix: "plan", hint: false, wide: true });
+      var options = h("div", { class: "wf-writer-options" });
+      (state.plan.title_options || []).forEach(function (t, i) {
+        var id = "writer-title-opt-" + i;
+        var radio = h("input", { type: "radio", name: "writer-title-opt", id: id, class: "wf-check" });
+        radio.checked = t === state.title;
+        radio.addEventListener("change", function () {
+          state.title = t; titleInput.input.value = t; save();
+        });
+        options.appendChild(h("label", { class: "wf-check-row", for: id }, [radio, h("span", { text: t })]));
+      });
+      body.appendChild(h("div", { class: "wf-writer-group" }, [titleInput.field, options]));
+    }
+
+    var fields = h("div", { class: "wf-writer-details wf-mt-4" });
+    planFieldInfos().forEach(function (info) {
+      var f = fieldInput(info, state.fields[info.name], function (v) {
+        state.fields[info.name] = v; save();
+      }, { prefix: "plan", hint: false, autosize: true, wide: true });
+      if (LIMITS[info.name]) f.field.appendChild(counter(f.input, LIMITS[info.name]));
+      if (config.quote_field && info.name === config.quote_field.name) {
+        f.field.appendChild(h("div", { class: "wf-field-hint", text: "Must appear word for word in the brief, or stay empty." }));
+      }
+      fields.appendChild(f.field);
+    });
+    body.appendChild(fields);
+
+    var outlines = h("div", { class: "wf-writer-details wf-mt-4" });
+    config.sections.forEach(function (info) {
+      outlines.appendChild(fieldInput(info, state.outlines[info.name], function (v) {
+        state.outlines[info.name] = v; save();
+      }, { prefix: "outline", label: "Outline · " + info.title, multiline: true, hint: false, autosize: true, wide: true }).field);
+    });
+    body.appendChild(outlines);
+  }
+
+  function initPlan() {
+    var btn = $("[data-writer-plan]");
+    btn.addEventListener("click", function () {
+      if (state.plan && !confirm("Make a new plan? Your edits to the current plan will be replaced.")) return;
+      btn.disabled = true;
+      status("Planning… this can take a minute.", "busy");
+      postJSON("/plan", briefPayload()).then(function (body) {
+        var plan = body.plan;
+        state.plan = plan;
+        state.examples = body.examples || [];
+        state.title = (plan.title_options || [])[0] || "";
+        state.fields = Object.assign({}, plan.fields);
+        state.outlines = Object.assign({}, plan.sections);
+        save();
+        renderPlan();
+        document.dispatchEvent(new CustomEvent("writer:plan"));
+        status("Plan ready. Edit anything, then write the sections.");
+      }).catch(function (e) {
+        status(e.message, "error");
+      }).then(function () {
+        btn.disabled = false;
+        btn.textContent = state.plan ? "Make a new plan" : "Make a plan";
+      });
+    });
+    btn.textContent = state.plan ? "Make a new plan" : "Make a plan";
+    renderPlan();
+  }
+
   // ── Start over ─────────────────────────────────────────────────────────
   var resetBtn = document.querySelector("[data-writer-reset]");
   if (resetBtn) {
@@ -214,4 +318,5 @@
 
   // ── Start ──────────────────────────────────────────────────────────────
   initBrief();
+  initPlan();
 })();

@@ -36,6 +36,20 @@
       </label>
     </div>
   </section>
+
+  <section class="wf-panel wf-writer-step" id="writer-plan">
+    <div class="wf-panel-head">
+      <span class="wf-panel-title">2 · Plan</span>
+      <span class="wf-fg-muted wf-t-xs">Approve or edit before anything is written.</span>
+    </div>
+    <div class="wf-panel-body">
+      <div class="wf-writer-actions wf-mt-0">
+        <button type="button" class="wf-btn primary" data-writer-plan>Make a plan</button>
+        <span class="wf-fg-muted wf-t-xs" data-writer-examples></span>
+      </div>
+      <div data-writer-plan-body></div>
+    </div>
+  </section>
 </div>
 
 <script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>
