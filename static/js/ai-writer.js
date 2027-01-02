@@ -305,6 +305,201 @@
     renderPlan();
   }
 
+
+  // ── Step 3: write ──────────────────────────────────────────────────────
+  // Reads a server-sent event stream, calling onEvent(name, data) for each.
+  function readEvents(res, onEvent) {
+    var reader = res.body.getReader();
+    var decoder = new TextDecoder();
+    var buf = "";
+    function handle(block) {
+      var name = "message", data = "";
+      block.split("\n").forEach(function (line) {
+        if (line.indexOf("event:") === 0) name = line.slice(6).trim();
+        else if (line.indexOf("data:") === 0) data += line.slice(5).replace(/^ /, "");
+      });
+      if (data) onEvent(name, JSON.parse(data));
+    }
+    function pump() {
+      return reader.read().then(function (r) {
+        if (r.done) { if (buf.trim()) handle(buf); return; }
+        buf += decoder.decode(r.value, { stream: true });
+        var blocks = buf.split("\n\n");
+        buf = blocks.pop();
+        blocks.forEach(handle);
+        return pump();
+      });
+    }
+    return pump();
+  }
+
+  var running = null;      // { name, controller } while a section streams
+  var writeAllStopped = false;
+
+  function setRunning(name, controller) {
+    running = name ? { name: name, controller: controller } : null;
+    var stopBtn = $("[data-writer-stop]");
+    stopBtn.hidden = !running;
+    $all(".wf-writer-section").forEach(function (card) {
+      var busy = running && card.dataset.section === running.name;
+      card.classList.toggle("is-streaming", !!busy);
+      $all("button[data-act]", card).forEach(function (b) {
+        if (b.dataset.act === "stop") b.hidden = !busy;
+        else b.disabled = !!running;
+      });
+      $("textarea", card).readOnly = !!busy;
+    });
+    $("[data-writer-write-all]").disabled = !!running;
+    $("[data-writer-plan]").disabled = !!running;
+  }
+
+  // Writes, continues or revises one section. Resolves to true when it
+  // finished, false when it was stopped or failed.
+  function runSection(name, mode, instruction) {
+    if (running) return Promise.resolve(false);
+    var card = $('.wf-writer-section[data-section="' + name + '"]');
+    var ta = $("textarea", card);
+    var before = state.sections[name] || "";
+    var base = mode === "continue" && before.trim() ? before : "";
+    state.undo = state.undo || {};
+    state.undo[name] = before;
+    $("[data-act=undo]", card).hidden = false;
+
+    var controller = new AbortController();
+    setRunning(name, controller);
+    if (!base) ta.value = "";
+    var streamed = "";
+    var finished = null;
+    var info = config.sections.filter(function (s) { return s.name === name; })[0];
+    status((mode === "revise" ? "Revising " : "Writing ") + info.title + "…", "busy");
+
+    var payload = Object.assign(briefPayload(), {
+      title: state.title, fields: state.fields, outlines: state.outlines,
+      sections: state.sections, section: name, mode: mode, instruction: instruction || "",
+    });
+    return fetch(config.base + "/section", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-CSRF-Token": config.csrf },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return null; }).then(function (b) {
+          throw new Error(errorMessage(res, b));
+        });
+      }
+      return readEvents(res, function (event, data) {
+        if (event === "delta") {
+          streamed += data.text;
+          ta.value = base + streamed;
+          autosize(ta);
+          state.sections[name] = ta.value;
+          save();
+        } else if (event === "done") {
+          finished = data;
+        } else if (event === "error") {
+          throw new Error(data.error);
+        }
+      });
+    }).then(function () {
+      if (!finished) throw new Error("The connection dropped before the section finished. Nothing was changed.");
+      ta.value = finished.text;
+      autosize(ta);
+      state.sections[name] = finished.text;
+      save();
+      status(finished.cut_short
+        ? info.title + " hit the length limit. Edit it, or Continue."
+        : info.title + " written.");
+      return true;
+    }).catch(function (e) {
+      if (e.name === "AbortError") {
+        status("Stopped. The text so far is kept: edit it, then Continue.");
+      } else {
+        ta.value = before;
+        autosize(ta);
+        state.sections[name] = before;
+        save();
+        status(e.message, "error");
+      }
+      return false;
+    }).then(function (ok) {
+      setRunning(null);
+      document.dispatchEvent(new CustomEvent("writer:sections"));
+      return ok;
+    });
+  }
+
+  function sectionCard(info) {
+    var ta = h("textarea", { class: "wf-textarea wf-w-full", rows: 6, id: "writer-section-" + info.name });
+    ta.value = state.sections[info.name] || "";
+    ta.addEventListener("input", function () {
+      state.sections[info.name] = ta.value;
+      autosize(ta);
+      save();
+    });
+    var ask = h("input", { type: "text", class: "wf-input sm wf-grow", placeholder: "Ask for changes, e.g. shorter, lead with the result" });
+    var card = h("div", { class: "wf-writer-section", "data-section": info.name }, [
+      h("label", { class: "wf-label", for: ta.id, text: info.title }),
+      ta,
+      h("div", { class: "wf-writer-actions" }, [
+        h("button", { type: "button", class: "wf-btn sm", "data-act": "write", text: "Write",
+          onclick: function () {
+            if ((state.sections[info.name] || "").trim() && !confirm("Replace this section with a new version?")) return;
+            runSection(info.name, "write");
+          } }),
+        h("button", { type: "button", class: "wf-btn sm ghost", "data-act": "continue", text: "Continue",
+          onclick: function () { runSection(info.name, "continue"); } }),
+        h("button", { type: "button", class: "wf-btn sm ghost", "data-act": "stop", text: "Stop", hidden: true,
+          onclick: stopRunning }),
+        h("button", { type: "button", class: "wf-btn sm ghost", "data-act": "undo", text: "Undo",
+          hidden: !(state.undo && info.name in state.undo),
+          onclick: function () {
+            var prev = (state.undo || {})[info.name];
+            if (prev === undefined) return;
+            delete state.undo[info.name];
+            state.sections[info.name] = prev;
+            ta.value = prev;
+            autosize(ta);
+            this.hidden = true;
+            save();
+          } }),
+        ask,
+        h("button", { type: "button", class: "wf-btn sm ghost", "data-act": "revise", text: "Apply",
+          onclick: function () {
+            if (!ask.value.trim()) { ask.focus(); return; }
+            runSection(info.name, "revise", ask.value).then(function (ok) { if (ok) ask.value = ""; });
+          } }),
+      ]),
+    ]);
+    requestAnimationFrame(function () { autosize(ta); });
+    return card;
+  }
+
+  function stopRunning() {
+    writeAllStopped = true;
+    if (running) running.controller.abort();
+  }
+
+  function showAfterPlan() {
+    $all("[data-writer-needs-plan]").forEach(function (el) { el.hidden = !state.plan; });
+  }
+
+  function initWrite() {
+    var box = $("[data-writer-sections]");
+    config.sections.forEach(function (info) { box.appendChild(sectionCard(info)); });
+    $("[data-writer-stop]").addEventListener("click", stopRunning);
+    $("[data-writer-write-all]").addEventListener("click", function () {
+      writeAllStopped = false;
+      var todo = config.sections.filter(function (s) { return !(state.sections[s.name] || "").trim(); });
+      if (!todo.length) { status("Every section has text. Use Write on a section to replace it."); return; }
+      todo.reduce(function (chain, s) {
+        return chain.then(function (ok) { return ok && !writeAllStopped ? runSection(s.name, "write") : false; });
+      }, Promise.resolve(true));
+    });
+    document.addEventListener("writer:plan", showAfterPlan);
+    showAfterPlan();
+  }
+
   // ── Start over ─────────────────────────────────────────────────────────
   var resetBtn = document.querySelector("[data-writer-reset]");
   if (resetBtn) {
@@ -319,4 +514,5 @@
   // ── Start ──────────────────────────────────────────────────────────────
   initBrief();
   initPlan();
+  initWrite();
 })();

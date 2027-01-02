@@ -8,6 +8,7 @@ pub mod call;
 pub mod compose;
 pub mod plan;
 pub mod prompt;
+pub mod section;
 pub mod settings;
 pub mod style;
 

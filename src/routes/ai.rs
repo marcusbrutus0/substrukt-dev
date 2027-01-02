@@ -20,7 +20,7 @@ use crate::ai::call::AiError;
 use crate::ai::compose::BriefInput;
 use crate::ai::settings::{WriterSettings, field_title};
 use crate::ai::style::{StyleContext, build_style_context};
-use crate::ai::{AiWriter, plan};
+use crate::ai::{AiWriter, plan, section};
 use crate::app_context::AppContext;
 use crate::auth;
 use crate::routes::error_response_with_nav;
@@ -34,6 +34,7 @@ pub fn routes() -> Router<AppState> {
         .route("/{schema_slug}", get(writer_page))
         .route("/{schema_slug}/brief", post(extract_brief))
         .route("/{schema_slug}/plan", post(make_plan))
+        .route("/{schema_slug}/section", post(write_section))
 }
 
 /// A schema the writer can be used on.
@@ -360,4 +361,79 @@ async fn make_plan(
         }
         Err(e) => ai_error(&e),
     }
+}
+
+/// Writes one section and streams it as server-sent events: `delta` for each
+/// piece, then `done` with the full new text, or `error`. If the editor stops,
+/// the connection closes and the request to Claude is cancelled.
+async fn write_section(
+    Extension(role): Extension<auth::CurrentUserRole>,
+    State(state): State<AppState>,
+    app: AppContext,
+    Path((_app_slug, schema_slug)): Path<(String, String)>,
+    Json(body): Json<section::SectionRequest>,
+) -> Response {
+    use axum::response::sse::{Event, KeepAlive, Sse};
+
+    let target = match load_target(&state, &app, &role.0, &schema_slug) {
+        Ok(t) => t,
+        Err((status, message)) => return json_error(status, message),
+    };
+    if let Err(message) = section::validate(&target.schema, &target.settings, &body) {
+        return json_error(StatusCode::BAD_REQUEST, message);
+    }
+    let style = match style_for(
+        &state,
+        &app,
+        &target,
+        &body.input,
+        body.exclude_id.as_deref(),
+    ) {
+        Ok(s) => s,
+        Err(r) => return r,
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
+    let task_state = state.clone();
+    tokio::spawn(async move {
+        let pieces = tx.clone();
+        let work = section::write_section(
+            writer(&task_state),
+            &target.schema,
+            &target.settings,
+            &style,
+            &body,
+            move |piece| {
+                let _ = pieces.send(
+                    Event::default()
+                        .event("delta")
+                        .data(json!({ "text": piece }).to_string()),
+                );
+            },
+        );
+        tokio::select! {
+            result = work => {
+                let event = match result {
+                    Ok(done) => Event::default().event("done").data(
+                        json!({ "text": done.text, "cut_short": done.cut_short }).to_string(),
+                    ),
+                    Err(e) => Event::default()
+                        .event("error")
+                        .data(json!({ "error": e.to_string() }).to_string()),
+                };
+                let _ = tx.send(event);
+            }
+            // The editor stopped: dropping `work` cancels the request.
+            _ = tx.closed() => {}
+        }
+    });
+
+    let stream = futures_util::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|event| (Ok::<_, std::convert::Infallible>(event), rx))
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::default())
+        .into_response()
 }

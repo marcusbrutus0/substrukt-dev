@@ -50,6 +50,20 @@
       <div data-writer-plan-body></div>
     </div>
   </section>
+
+  <section class="wf-panel wf-writer-step" id="writer-write" data-writer-needs-plan hidden>
+    <div class="wf-panel-head">
+      <span class="wf-panel-title">3 · Write</span>
+      <span class="wf-fg-muted wf-t-xs">Stop any time, edit the text, then continue.</span>
+    </div>
+    <div class="wf-panel-body">
+      <div class="wf-writer-actions wf-mt-0">
+        <button type="button" class="wf-btn primary" data-writer-write-all>Write the empty sections</button>
+        <button type="button" class="wf-btn ghost" data-writer-stop hidden>Stop</button>
+      </div>
+      <div data-writer-sections></div>
+    </div>
+  </section>
 </div>
 
 <script type="application/json" id="writer-config">{{ writer_config|tojson }}</script>
