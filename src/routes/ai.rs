@@ -16,9 +16,10 @@ use serde_json::{Value, json};
 use tower_sessions::Session;
 
 use crate::ai::brief;
-use crate::ai::call::AiError;
+use crate::ai::call::{AiError, Usage};
 use crate::ai::compose::BriefInput;
 use crate::ai::compose::Draft;
+use crate::ai::guard;
 use crate::ai::settings::{WriterSettings, field_title};
 use crate::ai::style::{StyleContext, build_style_context};
 use crate::ai::{AiWriter, checks, images, plan, save, section};
@@ -123,6 +124,54 @@ pub(crate) fn style_for(
             "Write with AI isn't set up for this schema.",
         )),
         Err(e) => Err(json_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+/// Applies the hourly limit and the daily budget before a model call.
+pub(crate) async fn admit(state: &AppState, user_id: &str) -> Result<(), AiError> {
+    guard::admit(writer(state), &state.pool, user_id).await
+}
+
+/// Logs one model call: tokens and cost in `ai_usage`, and a line in the
+/// audit log. No brief or draft text is logged.
+pub(crate) async fn log_use(
+    state: &AppState,
+    app_id: i64,
+    user_id: &str,
+    schema_slug: &str,
+    action: &str,
+    usage: Usage,
+    estimated: bool,
+) {
+    let model = writer(state).model.clone();
+    let record = guard::UsageRecord {
+        user_id,
+        app_id,
+        schema_slug,
+        action,
+        model: &model,
+        usage,
+        estimated,
+    };
+    match guard::record(&state.pool, &record).await {
+        Ok(cost) => state.audit.log_with_app(
+            user_id,
+            "ai_use",
+            "ai",
+            &format!("{schema_slug}/{action}"),
+            Some(&format!(
+                "{model}: {} input and {} output tokens, ${cost:.4}{}",
+                usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens,
+                usage.output_tokens,
+                if estimated {
+                    " (estimated, stopped early)"
+                } else {
+                    ""
+                }
+            )),
+            Some(app_id),
+        ),
+        Err(e) => tracing::error!("Couldn't log Write with AI use: {e}"),
     }
 }
 
@@ -330,6 +379,7 @@ struct PlanBody {
 
 /// Suggests titles, the short fields and section outlines.
 async fn make_plan(
+    Extension(user): Extension<allowthem_core::User>,
     Extension(role): Extension<auth::CurrentUserRole>,
     State(state): State<AppState>,
     app: AppContext,
@@ -345,6 +395,10 @@ async fn make_plan(
             StatusCode::BAD_REQUEST,
             "Add the details or some notes first.",
         );
+    }
+    let user_id = user.id.to_string();
+    if let Err(e) = admit(&state, &user_id).await {
+        return ai_error(&e);
     }
     let style = match style_for(
         &state,
@@ -365,7 +419,17 @@ async fn make_plan(
     )
     .await
     {
-        Ok((plan, _usage)) => {
+        Ok((plan, usage)) => {
+            log_use(
+                &state,
+                app.app.id,
+                &user_id,
+                &schema_slug,
+                "plan",
+                usage,
+                false,
+            )
+            .await;
             Json(json!({ "plan": plan, "examples": style.example_ids })).into_response()
         }
         Err(e) => ai_error(&e),
@@ -376,6 +440,7 @@ async fn make_plan(
 /// piece, then `done` with the full new text, or `error`. If the editor stops,
 /// the connection closes and the request to Claude is cancelled.
 async fn write_section(
+    Extension(user): Extension<allowthem_core::User>,
     Extension(role): Extension<auth::CurrentUserRole>,
     State(state): State<AppState>,
     app: AppContext,
@@ -391,6 +456,10 @@ async fn write_section(
     if let Err(message) = section::validate(&target.schema, &target.settings, &body) {
         return json_error(StatusCode::BAD_REQUEST, message);
     }
+    let user_id = user.id.to_string();
+    if let Err(e) = admit(&state, &user_id).await {
+        return ai_error(&e);
+    }
     let style = match style_for(
         &state,
         &app,
@@ -402,10 +471,21 @@ async fn write_section(
         Err(r) => return r,
     };
 
+    // For logging a stopped call, whose real token counts never arrive.
+    let prompt_chars = crate::ai::compose::system_prompt(&target.schema, &style)
+        .chars()
+        .count()
+        + section::section_prompt(&target.schema, &target.settings, &body)
+            .chars()
+            .count();
+    let streamed_chars = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let app_id = app.app.id;
+
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Event>();
     let task_state = state.clone();
     tokio::spawn(async move {
         let pieces = tx.clone();
+        let counter = streamed_chars.clone();
         let work = section::write_section(
             writer(&task_state),
             &target.schema,
@@ -413,6 +493,7 @@ async fn write_section(
             &style,
             &body,
             move |piece| {
+                counter.fetch_add(piece.chars().count(), std::sync::atomic::Ordering::Relaxed);
                 let _ = pieces.send(
                     Event::default()
                         .event("delta")
@@ -423,9 +504,12 @@ async fn write_section(
         tokio::select! {
             result = work => {
                 let event = match result {
-                    Ok(done) => Event::default().event("done").data(
-                        json!({ "text": done.text, "cut_short": done.cut_short }).to_string(),
-                    ),
+                    Ok(done) => {
+                        log_use(&task_state, app_id, &user_id, &schema_slug, "section", done.usage, false).await;
+                        Event::default().event("done").data(
+                            json!({ "text": done.text, "cut_short": done.cut_short }).to_string(),
+                        )
+                    }
                     Err(e) => Event::default()
                         .event("error")
                         .data(json!({ "error": e.to_string() }).to_string()),
@@ -433,7 +517,16 @@ async fn write_section(
                 let _ = tx.send(event);
             }
             // The editor stopped: dropping `work` cancels the request.
-            _ = tx.closed() => {}
+            _ = tx.closed() => {
+                let usage = Usage {
+                    input_tokens: guard::estimate_tokens(prompt_chars),
+                    output_tokens: guard::estimate_tokens(
+                        streamed_chars.load(std::sync::atomic::Ordering::Relaxed),
+                    ),
+                    ..Usage::default()
+                };
+                log_use(&task_state, app_id, &user_id, &schema_slug, "section", usage, true).await;
+            }
         }
     });
 
@@ -462,6 +555,7 @@ struct ImagesBody {
 /// Describes library images that have no description yet (a batch at a
 /// time), then suggests the ones that suit the draft.
 async fn suggest_images(
+    Extension(user): Extension<allowthem_core::User>,
     Extension(role): Extension<auth::CurrentUserRole>,
     State(state): State<AppState>,
     app: AppContext,
@@ -478,6 +572,10 @@ async fn suggest_images(
             "This schema has no image field for the writer.",
         );
     }
+    let user_id = user.id.to_string();
+    if let Err(e) = admit(&state, &user_id).await {
+        return ai_error(&e);
+    }
     let writer = writer(&state);
     let mut library = match images::library(&state.pool, app.app.id).await {
         Ok(l) => l,
@@ -493,10 +591,22 @@ async fn suggest_images(
         .collect();
     let mut described_now = 0;
     for batch in todo.chunks(images::DESCRIBE_BATCH) {
-        let (pairs, _usage) = match images::describe_batch(writer, &uploads_dir, batch).await {
+        let (pairs, usage) = match images::describe_batch(writer, &uploads_dir, batch).await {
             Ok(r) => r,
             Err(e) => return ai_error(&e),
         };
+        if usage != Usage::default() {
+            log_use(
+                &state,
+                app.app.id,
+                &user_id,
+                &schema_slug,
+                "describe_images",
+                usage,
+                false,
+            )
+            .await;
+        }
         for (hash, description) in pairs {
             if let Err(e) = images::save_description(
                 &state.pool,
@@ -530,7 +640,21 @@ async fn suggest_images(
     let draft = images::draft_text(&body.title, &parts);
 
     let suggestions = match images::suggest(writer, &draft, &library).await {
-        Ok((s, _usage)) => s,
+        Ok((s, usage)) => {
+            if usage != Usage::default() {
+                log_use(
+                    &state,
+                    app.app.id,
+                    &user_id,
+                    &schema_slug,
+                    "suggest_images",
+                    usage,
+                    false,
+                )
+                .await;
+            }
+            s
+        }
         Err(e) => return ai_error(&e),
     };
     let app_slug = &app.app.slug;
@@ -577,6 +701,7 @@ struct CheckBody {
 /// Checks the draft: the local checks always, and Claude's review if asked.
 /// A failed review still returns the local results.
 async fn check_draft(
+    Extension(user): Extension<allowthem_core::User>,
     Extension(role): Extension<auth::CurrentUserRole>,
     State(state): State<AppState>,
     app: AppContext,
@@ -606,7 +731,12 @@ async fn check_draft(
         &others,
     );
     let mut review_error = None;
-    if body.review {
+    let user_id = user.id.to_string();
+    if body.review
+        && let Err(e) = admit(&state, &user_id).await
+    {
+        review_error = Some(e.to_string());
+    } else if body.review {
         match checks::review(
             writer(&state),
             &target.schema,
@@ -616,7 +746,21 @@ async fn check_draft(
         )
         .await
         {
-            Ok((found, _usage)) => issues.extend(found),
+            Ok((found, usage)) => {
+                if usage != Usage::default() {
+                    log_use(
+                        &state,
+                        app.app.id,
+                        &user_id,
+                        &schema_slug,
+                        "review",
+                        usage,
+                        false,
+                    )
+                    .await;
+                }
+                issues.extend(found)
+            }
             Err(e) => review_error = Some(e.to_string()),
         }
     }

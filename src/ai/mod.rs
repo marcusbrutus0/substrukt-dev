@@ -7,6 +7,7 @@ pub mod brief;
 pub mod call;
 pub mod checks;
 pub mod compose;
+pub mod guard;
 pub mod images;
 pub mod plan;
 pub mod prompt;
